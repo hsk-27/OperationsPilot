@@ -1,0 +1,25 @@
+# Multi-stage build for OperationsPilot Spring Boot backend
+FROM eclipse-temurin:21-jdk-jammy AS builder
+WORKDIR /workspace
+
+COPY backend/.mvn/ .mvn/
+COPY backend/mvnw backend/pom.xml ./
+RUN ./mvnw dependency:go-offline -B
+
+COPY backend/src ./src
+RUN ./mvnw clean package -DskipTests -B
+
+FROM eclipse-temurin:21-jre-jammy
+WORKDIR /app
+
+RUN groupadd -r operationspilot && useradd -r -g operationspilot -m -d /app operationspilot && \
+    mkdir -p /var/operationspilot/storage && \
+    chown -R operationspilot:operationspilot /app /var/operationspilot
+
+USER operationspilot
+
+COPY --from=builder /workspace/target/*.jar /app/operationspilot-backend.jar
+
+EXPOSE 8080
+
+ENTRYPOINT ["java", "-Djava.security.egd=file:/dev/./urandom", "-jar", "/app/operationspilot-backend.jar"]

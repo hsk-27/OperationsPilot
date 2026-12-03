@@ -1,0 +1,59 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: operationspilot-postgres
+    restart: always
+    environment:
+      POSTGRES_DB: ${DB_NAME:-operationspilot}
+      POSTGRES_USER: ${DB_USERNAME:-operationspilot}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-operationspilot_secure_pass_2026}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-operationspilot} -d $${POSTGRES_DB:-operationspilot}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: operationspilot-backend
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: postgres
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-operationspilot}
+      DB_USERNAME: ${DB_USERNAME:-operationspilot}
+      DB_PASSWORD: ${DB_PASSWORD:-operationspilot_secure_pass_2026}
+      DOCUMENT_STORAGE_PATH: /var/operationspilot/storage
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      JWT_SECRET: ${JWT_SECRET:-404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-whsec_test_mock_secret_key_12345}
+    ports:
+      - "8080:8080"
+    volumes:
+      - operationspilot_storage:/var/operationspilot/storage
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: operationspilot-frontend
+    restart: always
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+
+volumes:
+  postgres_data:
+  operationspilot_storage:
