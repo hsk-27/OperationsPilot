@@ -6,6 +6,7 @@ public class UpdateIntegrationRequest {
     private String endpointUrl;
     private String authType;
     private String apiKey;
+    private boolean clearApiKey;
     private String status;
 
     public UpdateIntegrationRequest() {}
@@ -40,6 +41,14 @@ public class UpdateIntegrationRequest {
 
     public void setApiKey(String apiKey) {
         this.apiKey = apiKey;
+    }
+
+    public boolean isClearApiKey() {
+        return clearApiKey;
+    }
+
+    public void setClearApiKey(boolean clearApiKey) {
+        this.clearApiKey = clearApiKey;
     }
 
     public String getStatus() {

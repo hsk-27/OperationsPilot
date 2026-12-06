@@ -7,7 +7,7 @@ spring:
     url: ${DB_URL:jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:operationspilot}}
     driver-class-name: org.postgresql.Driver
     username: ${DB_USERNAME:operationspilot}
-    password: ${DB_PASSWORD:operationspilot_secret}
+    password: ${DB_PASSWORD:}
     hikari:
       maximum-pool-size: ${HIKARI_MAX_POOL_SIZE:25}
       minimum-idle: ${HIKARI_MIN_IDLE:5}
@@ -33,3 +33,24 @@ management:
       show-details: when_authorized
       probes:
         enabled: true
+
+operationspilot:
+  jwt:
+    secret: ${JWT_SECRET:}
+  payment:
+    webhook-secret: ${PAYMENT_WEBHOOK_SECRET:}
+  security:
+    trust-proxy-headers: ${TRUST_PROXY_HEADERS:true}
+    integration-encryption-key: ${INTEGRATION_ENCRYPTION_KEY:}
+  cookie:
+    secure: ${COOKIE_SECURE:true}
+    same-site: ${COOKIE_SAME_SITE:Strict}
+  demo:
+    seed-enabled: ${DEMO_SEED_ENABLED:false}
+    guest-login-enabled: ${GUEST_LOGIN_ENABLED:false}
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

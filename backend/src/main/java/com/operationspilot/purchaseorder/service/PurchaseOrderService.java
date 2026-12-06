@@ -5,6 +5,7 @@ import com.operationspilot.common.exception.BusinessRuleViolationException;
 import com.operationspilot.common.exception.ResourceNotFoundException;
 import com.operationspilot.common.response.PagedResponse;
 import com.operationspilot.common.tenant.TenantContext;
+import com.operationspilot.inventory.repository.InventoryRepository;
 import com.operationspilot.inventory.service.InventoryService;
 import com.operationspilot.purchaseorder.dto.CreatePurchaseOrderRequest;
 import com.operationspilot.purchaseorder.dto.PurchaseOrderDto;
@@ -31,6 +32,7 @@ public class PurchaseOrderService {
     private final PurchaseOrderRepository purchaseOrderRepository;
     private final SupplierRepository supplierRepository;
     private final InventoryService inventoryService;
+    private InventoryRepository inventoryRepository;
 
     public PurchaseOrderService(PurchaseOrderRepository purchaseOrderRepository, SupplierRepository supplierRepository) {
         this(purchaseOrderRepository, supplierRepository, null);
@@ -43,6 +45,11 @@ public class PurchaseOrderService {
         this.purchaseOrderRepository = purchaseOrderRepository;
         this.supplierRepository = supplierRepository;
         this.inventoryService = inventoryService;
+    }
+
+    @Autowired(required = false)
+    public void setInventoryRepository(InventoryRepository inventoryRepository) {
+        this.inventoryRepository = inventoryRepository;
     }
 
     @Transactional(readOnly = true)
@@ -139,7 +146,7 @@ public class PurchaseOrderService {
 
     @Transactional
     public PurchaseOrderDto receivePurchaseOrder(UUID id, String performedBy) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         PurchaseOrder po = purchaseOrderRepository.findByIdAndOrganizationId(id, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("PurchaseOrder", id));
 
@@ -150,20 +157,38 @@ public class PurchaseOrderService {
             throw new BusinessRuleViolationException("Cannot receive a cancelled purchase order");
         }
 
-        po.setStatus("RECEIVED");
-        po.setUpdatedAt(Instant.now());
-        po = purchaseOrderRepository.save(po);
+        // Fail loudly before marking PO RECEIVED if any SKU-linked line references an unknown inventory SKU
+        if (inventoryRepository != null && po.getLines() != null) {
+            for (PurchaseOrderLine line : po.getLines()) {
+                if (line.getSku() != null && !line.getSku().isBlank()) {
+                    String normalizedSku = line.getSku().toUpperCase().trim();
+                    if (inventoryRepository.findBySku(normalizedSku).isEmpty()) {
+                        throw new BusinessRuleViolationException(
+                                "Cannot receive PO line referencing unknown warehouse SKU: " + normalizedSku);
+                    }
+                }
+            }
+        }
 
         if (inventoryService != null && po.getLines() != null) {
             for (PurchaseOrderLine line : po.getLines()) {
                 if (line.getSku() != null && !line.getSku().isBlank() && line.getQuantity() != null) {
                     int qty = line.getQuantity().intValue();
                     if (qty > 0) {
-                        inventoryService.receivePurchaseOrderStock(line.getSku(), qty, po.getPurchaseOrderNumber(), performedBy);
+                        boolean stocked = inventoryService.receivePurchaseOrderStock(
+                                line.getSku(), qty, po.getPurchaseOrderNumber(), performedBy);
+                        if (!stocked && inventoryRepository != null) {
+                            throw new BusinessRuleViolationException(
+                                    "Failed to receive warehouse stock for SKU: " + line.getSku());
+                        }
                     }
                 }
             }
         }
+
+        po.setStatus("RECEIVED");
+        po.setUpdatedAt(Instant.now());
+        po = purchaseOrderRepository.save(po);
 
         return PurchaseOrderDto.from(po);
     }

@@ -1,6 +1,7 @@
 package com.operationspilot.workflow.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.operationspilot.common.tenant.TenantContext;
 import com.operationspilot.workflow.entity.WorkflowExecution;
 import com.operationspilot.workflow.entity.WorkflowJob;
 import com.operationspilot.workflow.entity.WorkflowNodeExecution;
@@ -18,7 +19,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
 
@@ -84,13 +84,18 @@ public class JobWorkerService {
         job.setAttemptCount(job.getAttemptCount() + 1);
         jobRepository.save(job);
 
+        UUID previousTenant = TenantContext.getCurrentTenant();
         try {
             WorkflowExecution execution = executionRepository.findById(job.getWorkflowExecutionId()).orElse(null);
             if (execution == null || execution.getStatus() == WorkflowExecution.Status.CANCELLED) {
                 job.setStatus(WorkflowJob.Status.COMPLETED);
+                job.setLeaseOwner(null);
+                job.setLeaseExpiresAt(null);
                 jobRepository.save(job);
                 return;
             }
+
+            TenantContext.setCurrentTenant(execution.getOrganizationId());
 
             WorkflowVersion version = versionRepository.findById(execution.getWorkflowVersionId()).orElse(null);
             if (version == null) {
@@ -103,22 +108,46 @@ public class JobWorkerService {
             WorkflowGraph graph = objectMapper.readValue(version.getGraphDefinitionJson(), WorkflowGraph.class);
             WorkflowNode node = graph.findNode(job.getJobType());
             if (node != null) {
-                workflowEngineService.executeNodeStep(execution, graph, node, new HashMap<>());
+                workflowEngineService.executeNodeStep(
+                        execution,
+                        graph,
+                        node,
+                        workflowEngineService.buildHydratedContext(execution)
+                );
             }
 
-            job.setStatus(WorkflowJob.Status.COMPLETED);
-            jobRepository.save(job);
+            WorkflowExecution refreshed = executionRepository.findById(execution.getId()).orElse(execution);
+            if (refreshed.getStatus() == WorkflowExecution.Status.FAILED) {
+                markJobRetryOrDeadLetter(job, refreshed.getErrorMessage());
+            } else {
+                job.setStatus(WorkflowJob.Status.COMPLETED);
+                job.setLeaseOwner(null);
+                job.setLeaseExpiresAt(null);
+                jobRepository.save(job);
+            }
 
         } catch (Exception ex) {
             log.error("Execution failed for job {}: {}", job.getId(), ex.getMessage(), ex);
-            job.setLastError(ex.getMessage());
-            if (job.getAttemptCount() >= job.getMaxAttempts()) {
-                job.setStatus(WorkflowJob.Status.DEAD_LETTERED);
+            markJobRetryOrDeadLetter(job, ex.getMessage());
+        } finally {
+            if (previousTenant != null) {
+                TenantContext.setCurrentTenant(previousTenant);
             } else {
-                job.setStatus(WorkflowJob.Status.PENDING);
-                job.setAvailableAt(Instant.now().plusSeconds(10L * job.getAttemptCount())); // Exponential backoff
+                TenantContext.clear();
             }
-            jobRepository.save(job);
         }
+    }
+
+    private void markJobRetryOrDeadLetter(WorkflowJob job, String errorMessage) {
+        job.setLastError(errorMessage);
+        job.setLeaseOwner(null);
+        job.setLeaseExpiresAt(null);
+        if (job.getAttemptCount() >= job.getMaxAttempts()) {
+            job.setStatus(WorkflowJob.Status.DEAD_LETTERED);
+        } else {
+            job.setStatus(WorkflowJob.Status.PENDING);
+            job.setAvailableAt(Instant.now().plusSeconds(10L * job.getAttemptCount()));
+        }
+        jobRepository.save(job);
     }
 }

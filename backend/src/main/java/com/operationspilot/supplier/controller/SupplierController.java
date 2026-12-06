@@ -20,6 +20,7 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/suppliers")
+@PreAuthorize("hasAnyRole('OWNER', 'ADMIN', 'OPERATOR', 'APPROVER', 'VIEWER')")
 @Tag(name = "Suppliers", description = "Supplier directory, onboarding, and status management")
 public class SupplierController {
 

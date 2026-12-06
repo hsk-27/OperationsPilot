@@ -59,6 +59,13 @@ public class CartService {
         }
 
         Cart cart = getOrCreateCart(user);
+        if (!cart.getItems().isEmpty()) {
+            String cartCurrency = cart.getItems().get(0).getProduct().getCurrency();
+            if (!cartCurrency.equalsIgnoreCase(product.getCurrency())) {
+                throw new BusinessRuleViolationException(
+                        "Cannot mix currencies in cart. Expected " + cartCurrency + " but got " + product.getCurrency());
+            }
+        }
         CartItem cartItem = cartItemRepository.findByCartIdAndSku(cart.getId(), sku)
                 .orElse(null);
 
@@ -120,7 +127,10 @@ public class CartService {
 
     private CartResponse buildCartResponse(Cart cart) {
         List<CartItemResponse> itemResponses = new ArrayList<>();
-        Money total = Money.zero("USD");
+        String baseCurrency = !cart.getItems().isEmpty()
+                ? cart.getItems().get(0).getProduct().getCurrency()
+                : "USD";
+        Money total = Money.zero(baseCurrency);
         int totalQuantity = 0;
 
         for (CartItem item : cart.getItems()) {

@@ -18,11 +18,13 @@ import {
   Save,
   Send,
   X,
+  Plus,
   FileText,
   ShieldCheck,
   CheckSquare,
   Layers,
   Sparkles,
+  UserCheck,
 } from 'lucide-react';
 
 const DEFAULT_GRAPH: WorkflowGraph = {
@@ -32,7 +34,8 @@ const DEFAULT_GRAPH: WorkflowGraph = {
     { id: 'node_validate', type: 'VALIDATE_INVOICE', label: 'Deterministic Validation', x: 460, y: 180, config: { strictTolerances: true } },
     { id: 'node_po_match', type: 'MATCH_PURCHASE_ORDER', label: 'PO 2-Way Match', x: 680, y: 180, config: { toleranceAmount: 1.0 } },
     { id: 'node_condition', type: 'CONDITION', label: 'Amount > $5,000?', x: 890, y: 180, config: { expression: 'invoice.totalAmount > 5000' } },
-    { id: 'node_approval', type: 'APPROVAL', label: 'Manager Approval', x: 1100, y: 90, config: { assignedRole: 'APPROVER', deadlineHours: 48 } },
+    { id: 'node_approval', type: 'APPROVAL', label: 'Manager Approval', x: 1100, y: 90, config: { approverRole: 'APPROVER', assignedRole: 'APPROVER', deadlineHours: 48 } },
+    { id: 'node_review', type: 'MANUAL_REVIEW', label: 'Operator Review', x: 1100, y: 260, config: { reason: 'Exception triage' } },
     { id: 'node_export', type: 'EXPORT_INVOICE', label: 'ERP Accounting Export', x: 1320, y: 180, config: { format: 'CSV', destination: 'ERP_SIMULATOR' } },
     { id: 'node_end', type: 'END', label: 'Completed', x: 1520, y: 180 },
   ],
@@ -41,10 +44,11 @@ const DEFAULT_GRAPH: WorkflowGraph = {
     { id: 'e2', source: 'node_ai', target: 'node_validate' },
     { id: 'e3', source: 'node_validate', target: 'node_po_match' },
     { id: 'e4', source: 'node_po_match', target: 'node_condition' },
-    { id: 'e5', source: 'node_condition', target: 'node_approval', conditionBranch: 'true' },
-    { id: 'e6', source: 'node_condition', target: 'node_export', conditionBranch: 'false' },
-    { id: 'e7', source: 'node_approval', target: 'node_export' },
-    { id: 'e8', source: 'node_export', target: 'node_end' },
+    { id: 'e5', source: 'node_condition', target: 'node_approval', conditionBranch: 'TRUE' },
+    { id: 'e6', source: 'node_condition', target: 'node_review', conditionBranch: 'FALSE' },
+    { id: 'e7', source: 'node_review', target: 'node_approval' },
+    { id: 'e8', source: 'node_approval', target: 'node_export' },
+    { id: 'e9', source: 'node_export', target: 'node_end' },
   ],
 };
 
@@ -56,6 +60,10 @@ export const WorkflowBuilder: React.FC = () => {
   const [selectedWorkflowId, setSelectedWorkflowId] = useState<string | null>(null);
   const [graph, setGraph] = useState<WorkflowGraph>(DEFAULT_GRAPH);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [newWorkflowName, setNewWorkflowName] = useState('');
+  const [newWorkflowDescription, setNewWorkflowDescription] = useState('');
+  const [createError, setCreateError] = useState<string | null>(null);
   const [validationReport, setValidationReport] = useState<{
     valid: boolean;
     errors: string[];
@@ -100,6 +108,28 @@ export const WorkflowBuilder: React.FC = () => {
       }
     }
   }, [workflowDetail]);
+
+  const createWorkflowMutation = useMutation({
+    mutationFn: async (payload: { name: string; description: string }) => {
+      const res = await api.post<ApiResponse<WorkflowDefinition>>('/workflows', payload);
+      return res.data.data;
+    },
+    onSuccess: (created) => {
+      queryClient.invalidateQueries({ queryKey: ['workflows-list'] });
+      if (created?.id) {
+        setSelectedWorkflowId(created.id);
+        setGraph(DEFAULT_GRAPH);
+      }
+      setIsCreateOpen(false);
+      setNewWorkflowName('');
+      setNewWorkflowDescription('');
+      setCreateError(null);
+      setPublishMessage(`Workflow draft "${created?.name}" created. Validate and Publish when ready.`);
+    },
+    onError: (err: any) => {
+      setCreateError(err.response?.data?.detail || err.response?.data?.message || 'Failed to create workflow draft');
+    },
+  });
 
   const validateMutation = useMutation({
     mutationFn: async () => {
@@ -176,6 +206,8 @@ export const WorkflowBuilder: React.FC = () => {
         return <GitBranch className="w-4 h-4 text-amber-600" />;
       case 'APPROVAL':
         return <CheckSquare className="w-4 h-4 text-purple-600" />;
+      case 'MANUAL_REVIEW':
+        return <UserCheck className="w-4 h-4 text-rose-600" />;
       case 'EXPORT_INVOICE':
         return <Send className="w-4 h-4 text-teal-600" />;
       case 'END':
@@ -203,7 +235,34 @@ export const WorkflowBuilder: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {workflowsData?.content && workflowsData.content.length > 0 && (
+            <select
+              value={selectedWorkflowId || ''}
+              onChange={(e) => setSelectedWorkflowId(e.target.value)}
+              className="p-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-700"
+            >
+              {workflowsData.content.map((wf) => (
+                <option key={wf.id} value={wf.id}>
+                  {wf.name} ({wf.status})
+                </option>
+              ))}
+            </select>
+          )}
+
+          {canPublish && (
+            <button
+              onClick={() => {
+                setCreateError(null);
+                setIsCreateOpen(true);
+              }}
+              className="flex items-center gap-1.5 px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold shadow-sm transition-all"
+            >
+              <Plus className="w-4 h-4 text-emerald-600" />
+              <span>New Workflow</span>
+            </button>
+          )}
+
           <button
             onClick={() => validateMutation.mutate()}
             disabled={validateMutation.isPending}
@@ -346,12 +405,17 @@ export const WorkflowBuilder: React.FC = () => {
 
                 {node.type === 'APPROVAL' && (
                   <div className="mt-2 text-[10px] text-purple-700 bg-purple-50 px-1.5 py-0.5 rounded font-medium">
-                    Role: {String(node.config?.assignedRole || 'APPROVER')}
+                    Role: {String(node.config?.approverRole || node.config?.assignedRole || 'APPROVER')}
+                  </div>
+                )}
+                {node.type === 'MANUAL_REVIEW' && (
+                  <div className="mt-2 text-[10px] text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded font-medium truncate">
+                    Hold for operator triage
                   </div>
                 )}
                 {node.type === 'CONDITION' && (
                   <div className="mt-2 text-[10px] text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded font-mono truncate">
-                    {String(node.config?.expression || 'total > 5000')}
+                    {String(node.config?.expression || 'validationStatus == PASSED')}
                   </div>
                 )}
               </div>
@@ -387,8 +451,21 @@ export const WorkflowBuilder: React.FC = () => {
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Required Approver Role</label>
                   <select
-                    value={String(selectedNode.config?.assignedRole || 'APPROVER')}
-                    onChange={(e) => handleUpdateNodeConfig('assignedRole', e.target.value)}
+                    value={String(selectedNode.config?.approverRole || selectedNode.config?.assignedRole || 'APPROVER')}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setGraph({
+                        ...graph,
+                        nodes: graph.nodes.map((node) =>
+                          node.id === selectedNodeId
+                            ? {
+                                ...node,
+                                config: { ...(node.config || {}), approverRole: val, assignedRole: val },
+                              }
+                            : node
+                        ),
+                      });
+                    }}
                     className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg"
                   >
                     <option value="APPROVER">APPROVER</option>
@@ -448,6 +525,19 @@ export const WorkflowBuilder: React.FC = () => {
               </>
             )}
 
+            {selectedNode.type === 'MANUAL_REVIEW' && (
+              <div className="md:col-span-2">
+                <label className="block font-semibold text-slate-700 mb-1">Review Pause Reason</label>
+                <input
+                  type="text"
+                  value={String(selectedNode.config?.reason || 'Exception triage')}
+                  onChange={(e) => handleUpdateNodeConfig('reason', e.target.value)}
+                  placeholder="Exception triage"
+                  className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+                />
+              </div>
+            )}
+
             {selectedNode.type === 'AI_EXTRACTION' && (
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Extraction Provider</label>
@@ -461,6 +551,67 @@ export const WorkflowBuilder: React.FC = () => {
                 </select>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {isCreateOpen && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-4">
+            <div className="flex items-center justify-between border-b pb-3">
+              <h3 className="font-bold text-slate-900 text-base">Create New Workflow Draft</h3>
+              <button onClick={() => setIsCreateOpen(false)} className="text-slate-400 hover:text-slate-600">✕</button>
+            </div>
+
+            {createError && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-800">{createError}</div>
+            )}
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Workflow Name</label>
+                <input
+                  type="text"
+                  placeholder="High-Value Vendor Invoice Approval"
+                  value={newWorkflowName}
+                  onChange={(e) => setNewWorkflowName(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border rounded-lg bg-slate-50"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Description</label>
+                <textarea
+                  rows={3}
+                  placeholder="Routes exceptions to manual review and high-value invoices to manager approval."
+                  value={newWorkflowDescription}
+                  onChange={(e) => setNewWorkflowDescription(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border rounded-lg bg-slate-50"
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsCreateOpen(false)}
+                className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!newWorkflowName.trim() || createWorkflowMutation.isPending}
+                onClick={() =>
+                  createWorkflowMutation.mutate({
+                    name: newWorkflowName.trim(),
+                    description: newWorkflowDescription.trim(),
+                  })
+                }
+                className="px-4 py-1.5 text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg disabled:opacity-50"
+              >
+                {createWorkflowMutation.isPending ? 'Creating...' : 'Create Draft'}
+              </button>
+            </div>
           </div>
         </div>
       )}

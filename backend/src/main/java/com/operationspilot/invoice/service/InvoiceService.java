@@ -1,6 +1,7 @@
 package com.operationspilot.invoice.service;
 
 import com.operationspilot.audit.service.AuditService;
+import com.operationspilot.common.exception.ApiException;
 import com.operationspilot.common.exception.ResourceNotFoundException;
 import com.operationspilot.common.response.PagedResponse;
 import com.operationspilot.common.tenant.TenantContext;
@@ -13,6 +14,7 @@ import com.operationspilot.invoice.dto.UpdateInvoiceRequest;
 import com.operationspilot.invoice.entity.Invoice;
 import com.operationspilot.invoice.entity.InvoiceLine;
 import com.operationspilot.invoice.entity.ProcessingStatus;
+import com.operationspilot.invoice.entity.ValidationStatus;
 import com.operationspilot.invoice.repository.InvoiceLineRepository;
 import com.operationspilot.invoice.repository.InvoiceRepository;
 import com.operationspilot.purchaseorder.repository.PurchaseOrderRepository;
@@ -25,6 +27,7 @@ import com.operationspilot.validation.service.PurchaseOrderMatchingService;
 import com.operationspilot.workflow.service.WorkflowEngineService;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -68,7 +71,11 @@ public class InvoiceService {
 
     @Transactional
     public InvoiceDetailDto uploadInvoice(MultipartFile file, UUID purchaseOrderId, UUID actorUserId) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
+        if (purchaseOrderId != null) {
+            purchaseOrderRepository.findByIdAndOrganizationId(purchaseOrderId, orgId)
+                    .orElseThrow(() -> new ResourceNotFoundException("PurchaseOrder", purchaseOrderId));
+        }
 
         // 1. Store document privately
         Document document = documentStorageService.storeDocument(file, actorUserId);
@@ -98,7 +105,7 @@ public class InvoiceService {
 
     @Transactional(readOnly = true)
     public PagedResponse<InvoiceDto> getInvoices(ProcessingStatus status, Pageable pageable) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         Page<Invoice> page = status != null
                 ? invoiceRepository.findByOrganizationIdAndProcessingStatus(orgId, status, pageable)
                 : invoiceRepository.findByOrganizationId(orgId, pageable);
@@ -119,7 +126,7 @@ public class InvoiceService {
 
     @Transactional(readOnly = true)
     public InvoiceDetailDto getInvoiceDetail(UUID id) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         Invoice invoice = invoiceRepository.findByIdAndOrganizationId(id, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("Invoice", id));
 
@@ -147,7 +154,7 @@ public class InvoiceService {
 
     @Transactional
     public InvoiceDetailDto updateInvoice(UUID id, UpdateInvoiceRequest req, UUID actorUserId) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         Invoice invoice = invoiceRepository.findByIdAndOrganizationId(id, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("Invoice", id));
 
@@ -157,9 +164,13 @@ public class InvoiceService {
             invoice.setInvoiceNumber(req.getInvoiceNumber().trim());
         }
         if (req.getSupplierId() != null) {
+            supplierRepository.findByIdAndOrganizationId(req.getSupplierId(), orgId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Supplier", req.getSupplierId()));
             invoice.setSupplierId(req.getSupplierId());
         }
         if (req.getPurchaseOrderId() != null) {
+            purchaseOrderRepository.findByIdAndOrganizationId(req.getPurchaseOrderId(), orgId)
+                    .orElseThrow(() -> new ResourceNotFoundException("PurchaseOrder", req.getPurchaseOrderId()));
             invoice.setPurchaseOrderId(req.getPurchaseOrderId());
         }
         if (req.getInvoiceDate() != null) {
@@ -206,7 +217,7 @@ public class InvoiceService {
 
     @Transactional
     public ValidationResult validateInvoice(UUID id) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         Invoice invoice = invoiceRepository.findByIdAndOrganizationId(id, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("Invoice", id));
 
@@ -218,16 +229,43 @@ public class InvoiceService {
 
     @Transactional
     public InvoiceDetailDto reprocessInvoice(UUID id, UUID actorUserId) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         Invoice invoice = invoiceRepository.findByIdAndOrganizationId(id, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("Invoice", id));
 
         invoice.setProcessingStatus(ProcessingStatus.RECEIVED);
-        invoice.setValidationStatus(com.operationspilot.invoice.entity.ValidationStatus.PENDING);
+        invoice.setValidationStatus(ValidationStatus.PENDING);
         invoice = invoiceRepository.save(invoice);
 
         auditService.recordEvent(actorUserId, "USER", "INVOICE_REPROCESSED", "INVOICE", invoice.getId().toString(), null, "Triggered reprocess");
         workflowEngineService.triggerInvoiceWorkflow(invoice.getId());
+
+        return getInvoiceDetail(invoice.getId());
+    }
+
+    @Transactional
+    public InvoiceDetailDto resolveManualReview(UUID id, UUID actorUserId) {
+        UUID orgId = TenantContext.requireCurrentTenant();
+        Invoice invoice = invoiceRepository.findByIdAndOrganizationId(id, orgId)
+                .orElseThrow(() -> new ResourceNotFoundException("Invoice", id));
+
+        ValidationResult res = validationService.validateInvoice(invoice);
+        invoice.setValidationStatus(res.getOverallStatus());
+        if (res.getOverallStatus() == ValidationStatus.FAILED) {
+            invoiceRepository.save(invoice);
+            throw new ApiException("Invoice still has validation errors that must be resolved before leaving manual review",
+                    HttpStatus.BAD_REQUEST, "VALIDATION_FAILED");
+        }
+
+        if (invoice.getProcessingStatus() == ProcessingStatus.NEEDS_REVIEW) {
+            invoice.setProcessingStatus(ProcessingStatus.READY_FOR_APPROVAL);
+        }
+        invoice = invoiceRepository.save(invoice);
+
+        auditService.recordEvent(actorUserId, "USER", "MANUAL_REVIEW_RESOLVED", "INVOICE", invoice.getId().toString(),
+                ProcessingStatus.NEEDS_REVIEW.name(), invoice.getProcessingStatus().name());
+
+        workflowEngineService.resumeManualReview(invoice.getId());
 
         return getInvoiceDetail(invoice.getId());
     }

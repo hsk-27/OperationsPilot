@@ -43,36 +43,60 @@ public class ConditionEvaluator {
     }
 
     public boolean evaluateAll(JsonNode configNode, Map<String, Object> context) {
-        if (configNode == null || !configNode.has("rules")) {
-            // Default condition evaluation: check if validation passed
-            Object status = context.get("validationStatus");
-            return "PASSED".equalsIgnoreCase(String.valueOf(status));
-        }
+        if (configNode != null && configNode.has("rules") && configNode.get("rules").isArray() && !configNode.get("rules").isEmpty()) {
+            JsonNode rulesArray = configNode.get("rules");
+            for (JsonNode rNode : rulesArray) {
+                String field = rNode.path("field").asText("");
+                String opStr = rNode.path("operator").asText("EQUALS");
+                String val = rNode.path("value").asText("");
 
-        JsonNode rulesArray = configNode.get("rules");
-        if (!rulesArray.isArray() || rulesArray.isEmpty()) {
-            Object status = context.get("validationStatus");
-            return "PASSED".equalsIgnoreCase(String.valueOf(status));
-        }
+                ConditionRule.Operator operator;
+                try {
+                    operator = ConditionRule.Operator.valueOf(opStr.toUpperCase());
+                } catch (Exception e) {
+                    operator = ConditionRule.Operator.EQUALS;
+                }
 
-        for (JsonNode rNode : rulesArray) {
-            String field = rNode.path("field").asText("");
-            String opStr = rNode.path("operator").asText("EQUALS");
-            String val = rNode.path("value").asText("");
-
-            ConditionRule.Operator operator;
-            try {
-                operator = ConditionRule.Operator.valueOf(opStr.toUpperCase());
-            } catch (Exception e) {
-                operator = ConditionRule.Operator.EQUALS;
+                ConditionRule rule = new ConditionRule(field, operator, val);
+                if (!evaluate(rule, context)) {
+                    return false;
+                }
             }
+            return true;
+        }
 
-            ConditionRule rule = new ConditionRule(field, operator, val);
-            if (!evaluate(rule, context)) {
-                return false;
+        if (configNode != null && configNode.has("expression") && !configNode.get("expression").asText("").isBlank()) {
+            return evaluateExpression(configNode.get("expression").asText(), context);
+        }
+
+        // Default condition evaluation: check if validation passed
+        Object status = context.get("validationStatus");
+        return "PASSED".equalsIgnoreCase(String.valueOf(status));
+    }
+
+    private boolean evaluateExpression(String expression, Map<String, Object> context) {
+        String trimmed = expression.trim();
+        String[] operators = {">=", "<=", "!=", "==", ">", "<"};
+        for (String opToken : operators) {
+            int idx = trimmed.indexOf(opToken);
+            if (idx > 0) {
+                String field = trimmed.substring(0, idx).trim();
+                String value = trimmed.substring(idx + opToken.length()).trim();
+                if ((value.startsWith("\"") && value.endsWith("\"")) || (value.startsWith("'") && value.endsWith("'"))) {
+                    value = value.substring(1, value.length() - 1);
+                }
+                ConditionRule.Operator op = switch (opToken) {
+                    case ">=" -> ConditionRule.Operator.GREATER_THAN_OR_EQUAL;
+                    case "<=" -> ConditionRule.Operator.LESS_THAN_OR_EQUAL;
+                    case "!=" -> ConditionRule.Operator.NOT_EQUALS;
+                    case ">" -> ConditionRule.Operator.GREATER_THAN;
+                    case "<" -> ConditionRule.Operator.LESS_THAN;
+                    default -> ConditionRule.Operator.EQUALS;
+                };
+                return evaluate(new ConditionRule(field, op, value), context);
             }
         }
-        return true;
+        return false;
     }
 
     private Object resolveField(String path, Map<String, Object> context) {
@@ -88,6 +112,18 @@ public class ConditionEvaluator {
         }
         if ("poMatch.outcome".equalsIgnoreCase(path) || "poMatchOutcome".equalsIgnoreCase(path)) {
             return context.get("poMatchOutcome");
+        }
+        if ("invoice.totalAmount".equalsIgnoreCase(path) || "totalAmount".equalsIgnoreCase(path)) {
+            return context.get("totalAmount");
+        }
+        if ("invoice.subtotal".equalsIgnoreCase(path) || "subtotal".equalsIgnoreCase(path)) {
+            return context.get("subtotal");
+        }
+        if ("invoice.taxAmount".equalsIgnoreCase(path) || "taxAmount".equalsIgnoreCase(path)) {
+            return context.get("taxAmount");
+        }
+        if ("invoice.currency".equalsIgnoreCase(path) || "currency".equalsIgnoreCase(path)) {
+            return context.get("currency");
         }
         return context.get(path);
     }

@@ -32,6 +32,7 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/workflows")
+@PreAuthorize("hasAnyRole('OWNER', 'ADMIN', 'OPERATOR', 'APPROVER', 'VIEWER')")
 @Tag(name = "Workflows", description = "Workflow visual graph construction, validation, publishing, and versioning")
 public class WorkflowController {
 
@@ -94,10 +95,14 @@ public class WorkflowController {
     }
 
     @PostMapping("/{id}/validate")
+    @PreAuthorize("hasRole('OWNER') or hasRole('ADMIN') or hasRole('OPERATOR')")
     @Operation(summary = "Validate workflow graph topology and node rules")
     public ResponseEntity<ApiResponse<WorkflowValidationService.ValidationReport>> validateGraph(
             @PathVariable UUID id,
             @RequestBody WorkflowGraph graph) {
+        UUID orgId = TenantContext.requireCurrentTenant();
+        definitionRepository.findByIdAndOrganizationId(id, orgId)
+                .orElseThrow(() -> new ResourceNotFoundException("WorkflowDefinition", id));
         return ResponseEntity.ok(ApiResponse.success(validationService.validate(graph)));
     }
 

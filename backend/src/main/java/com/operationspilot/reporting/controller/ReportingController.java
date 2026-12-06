@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/v1/admin/reports")
-@PreAuthorize("hasAnyRole('ADMIN', 'OWNER')")
+@PreAuthorize("hasRole('ADMIN')")
 @Tag(name = "Admin Reports", description = "Operational Metrics & Audit Logging Endpoints")
 public class ReportingController {
 

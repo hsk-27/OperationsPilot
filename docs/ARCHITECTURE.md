@@ -34,7 +34,7 @@ OperationsPilot unifies multi-vendor commerce operations and enterprise Accounts
                       +------------------+---------------+
                                          |
                       +------------------v---------------+
-                      |   Flyway Schema (V1, V2, V3)     |
+                      |   Flyway Schema (V1 – V4)          |
                       |   PostgreSQL 16 / H2 (PG Mode)   |
                       +----------------------------------+
 ```
@@ -44,8 +44,9 @@ OperationsPilot unifies multi-vendor commerce operations and enterprise Accounts
 ## 2. Unified Security, Tenancy & RBAC
 
 - **Single User Model:** All commerce actors (`CUSTOMER`, `SELLER`, `ADMIN`) and AP organization members (`OWNER`, `ADMIN`, `OPERATOR`, `APPROVER`, `VIEWER`) share `users` and `organization_memberships`.
-- **Stateless JWT + Refresh Session Rotation:** `JwtAuthenticationFilter` populates `SecurityContextHolder` with `UserPrincipal` (`id`, `email`, `organizationId`, `role`) and sets `TenantContext` for tenant-scoped queries, clearing `TenantContext` in a `finally` block per request.
-- **Refresh Replay Protection:** `AuthService.refreshToken` hashes tokens via SHA-256 (`JwtTokenProvider.hashToken`), revokes every active session on token reuse detection, and writes a `SECURITY_ALERT_TOKEN_REUSE` audit record.
+- **Stateless JWT + Refresh Session Rotation:** `JwtTokenProvider` validates >= 256-bit HMAC keys and enforces expected `issuer` (`operationspilot`). `JwtAuthenticationFilter` populates `SecurityContextHolder` with `UserPrincipal` (`id`, `email`, `organizationId`, `role`) only for enabled users and sets `TenantContext`, clearing `TenantContext` in a `finally` block per request.
+- **Browser Token Storage & Refresh Replay Protection:** The React frontend stores short-lived access tokens strictly in memory (`client.ts` + React state) with single-flight `refreshSessionSingleFlight` coordination, while the backend sets `HttpOnly` `SameSite=Strict` `operationspilot_refresh` cookies, checks allowed `Origin`/`Referer` + `X-Requested-With` on cookie endpoints, locks rows with `PESSIMISTIC_WRITE` during `AuthService.refreshToken` (`findByTokenHashForUpdate`), issues `SecureRandom` refresh tokens, revokes sessions upon user deactivation, and revokes every session on token reuse detection (`SECURITY_ALERT_TOKEN_REUSE`).
+- **Integration Credentials Encrypted at Rest:** `AdminSettingsService` encrypts external ERP credentials using AES-256-GCM (`IntegrationSecretCipher`, fresh 12-byte random IV per write) into `integration_configs.encrypted_api_key` (`V4`), returning only `apiKeyMasked` and `hasApiKey` to callers.
 
 ---
 

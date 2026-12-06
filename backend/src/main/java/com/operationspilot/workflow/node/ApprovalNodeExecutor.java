@@ -34,9 +34,19 @@ public class ApprovalNodeExecutor implements WorkflowNodeExecutor {
         Invoice invoice = invoiceRepository.findById(context.getInvoiceId())
                 .orElseThrow(() -> new IllegalArgumentException("Invoice not found: " + context.getInvoiceId()));
 
-        String role = configuration != null && configuration.has("approverRole")
-                ? configuration.get("approverRole").asText("APPROVER")
-                : "APPROVER";
+        String role = "APPROVER";
+        if (configuration != null) {
+            if (configuration.has("approverRole") && !configuration.get("approverRole").asText("").isBlank()) {
+                role = configuration.get("approverRole").asText("APPROVER");
+            } else if (configuration.has("assignedRole") && !configuration.get("assignedRole").asText("").isBlank()) {
+                role = configuration.get("assignedRole").asText("APPROVER");
+            }
+        }
+
+        long deadlineHours = 7L * 24L;
+        if (configuration != null && configuration.has("deadlineHours") && configuration.get("deadlineHours").asLong(0) > 0) {
+            deadlineHours = configuration.get("deadlineHours").asLong();
+        }
 
         UUID assignedUser = null;
         if (configuration != null && configuration.has("assignedUserId")) {
@@ -45,17 +55,24 @@ public class ApprovalNodeExecutor implements WorkflowNodeExecutor {
             } catch (Exception ignored) {}
         }
 
-        // Create approval task
-        ApprovalTask task = new ApprovalTask(
-                context.getOrganizationId(),
-                context.getWorkflowExecutionId(),
-                null,
-                invoice.getId(),
-                assignedUser,
-                role
-        );
-        task.setDecisionDeadline(Instant.now().plusSeconds(7 * 86400)); // 7 days default
-        task = approvalTaskRepository.save(task);
+        final String targetRole = role;
+        final UUID targetUser = assignedUser;
+        final long effectiveDeadlineHours = deadlineHours;
+        var existingOpt = approvalTaskRepository
+                .findByWorkflowExecutionIdAndStatus(context.getWorkflowExecutionId(), ApprovalTask.Status.PENDING);
+        ApprovalTask task = (existingOpt != null ? existingOpt : java.util.Optional.<ApprovalTask>empty())
+                .orElseGet(() -> {
+                    ApprovalTask newTask = new ApprovalTask(
+                            context.getOrganizationId(),
+                            context.getWorkflowExecutionId(),
+                            null,
+                            invoice.getId(),
+                            targetUser,
+                            targetRole
+                    );
+                    newTask.setDecisionDeadline(Instant.now().plusSeconds(effectiveDeadlineHours * 3600));
+                    return approvalTaskRepository.save(newTask);
+                });
 
         invoice.setApprovalStatus(ApprovalStatus.PENDING);
         invoice.setProcessingStatus(ProcessingStatus.PENDING_APPROVAL);

@@ -42,7 +42,11 @@ export const Login: React.FC = () => {
       await guestLogin();
       navigate('/dashboard');
     } catch (err: any) {
-      setError('Unable to initialize demo tenant session. Please try again.');
+      setError(
+        err.response?.data?.message ||
+          err.response?.data?.detail ||
+          'Demo guest login is unavailable or disabled in this environment.'
+      );
     } finally {
       setGuestLoading(false);
     }

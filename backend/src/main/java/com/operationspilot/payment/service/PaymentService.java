@@ -135,7 +135,8 @@ public class PaymentService {
 
     @Transactional
     public Payment initializePaymentRecord(UUID orderId, User customer) {
-        Order order = orderRepository.findById(orderId)
+        Order order = orderRepository.findByIdWithLock(orderId)
+                .or(() -> orderRepository.findById(orderId))
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found: " + orderId));
 
         if (!order.getCustomer().getId().equals(customer.getId())) {
@@ -144,6 +145,15 @@ public class PaymentService {
 
         if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
             throw new BusinessRuleViolationException("Cannot pay for order in status " + order.getStatus());
+        }
+
+        List<Payment> existingPayments = paymentRepository.findByOrderId(orderId);
+        if (existingPayments != null) {
+            boolean hasActiveOrSucceeded = existingPayments.stream()
+                    .anyMatch(p -> p.getStatus() == PaymentStatus.SUCCEEDED || p.getStatus() == PaymentStatus.PENDING);
+            if (hasActiveOrSucceeded) {
+                throw new BusinessRuleViolationException("A payment is already in progress or succeeded for this order");
+            }
         }
 
         Payment payment = new Payment(
@@ -160,7 +170,14 @@ public class PaymentService {
     public PaymentResponse processPaymentOutcome(UUID paymentId, PaymentResult result) {
         Payment payment = paymentRepository.findById(paymentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Payment not found: " + paymentId));
-        Order order = payment.getOrder();
+        Order order = orderRepository.findByIdWithLock(payment.getOrder().getId())
+                .orElse(payment.getOrder());
+
+        if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
+            payment.markFailed("Order is no longer in PENDING_PAYMENT (status: " + order.getStatus() + ")");
+            payment = paymentRepository.save(payment);
+            return PaymentResponse.from(payment);
+        }
 
         if (result.status() == PaymentStatus.SUCCEEDED) {
             payment.markSucceeded(result.providerReference());
@@ -239,7 +256,8 @@ public class PaymentService {
         webhookEventRepository.save(event);
 
         if ("payment.succeeded".equalsIgnoreCase(payload.eventType())) {
-            Order order = orderRepository.findById(payload.orderId())
+            Order order = orderRepository.findByIdWithLock(payload.orderId())
+                    .or(() -> orderRepository.findById(payload.orderId()))
                     .orElse(null);
 
             if (order != null && order.getStatus() == OrderStatus.PENDING_PAYMENT) {
@@ -259,6 +277,31 @@ public class PaymentService {
                         Map.of("orderId", order.getId(), "eventId", payload.eventId())
                 );
                 log.info("Webhook confirmed payment for order {}", order.getOrderNumber());
+            }
+        } else if ("payment.failed".equalsIgnoreCase(payload.eventType())) {
+            Order order = orderRepository.findByIdWithLock(payload.orderId())
+                    .or(() -> orderRepository.findById(payload.orderId()))
+                    .orElse(null);
+
+            if (order != null && order.getStatus() == OrderStatus.PENDING_PAYMENT) {
+                order.transitionTo(OrderStatus.CANCELLED);
+                orderRepository.save(order);
+                inventoryService.releaseReservation(order.getId(), "PAYMENT_FAILED_WEBHOOK");
+
+                if (payload.providerReference() != null) {
+                    paymentRepository.findByProviderReference(payload.providerReference()).ifPresent(p -> {
+                        p.markFailed("Payment failed via webhook");
+                        paymentRepository.save(p);
+                    });
+                }
+
+                outboxService.publishEvent(
+                        "PAYMENT_FAILED_WEBHOOK",
+                        "Payment",
+                        payload.providerReference() != null ? payload.providerReference() : payload.eventId(),
+                        Map.of("orderId", order.getId(), "eventId", payload.eventId())
+                );
+                log.info("Webhook processed payment failure and released stock for order {}", order.getOrderNumber());
             }
         }
         return true;

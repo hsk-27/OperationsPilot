@@ -8,11 +8,13 @@ import { Plus, Search, X, ChevronLeft, ChevronRight } from 'lucide-react';
 export const Suppliers: React.FC = () => {
   const queryClient = useQueryClient();
   const { hasRole } = useAuth();
-  const canManage = hasRole(['OWNER', 'ADMIN']);
+  const canManage = hasRole(['OWNER', 'ADMIN', 'OPERATOR']);
+  const canDeactivate = hasRole(['OWNER', 'ADMIN']);
 
   const [page, setPage] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingSupplierId, setEditingSupplierId] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     supplierCode: '',
     name: '',
@@ -22,6 +24,7 @@ export const Suppliers: React.FC = () => {
     defaultCurrency: 'USD',
   });
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const { data, isLoading } = useQuery<PagedResponse<Supplier>>({
     queryKey: ['suppliers', page],
@@ -31,14 +34,20 @@ export const Suppliers: React.FC = () => {
     },
   });
 
-  const createMutation = useMutation({
+  const saveMutation = useMutation({
     mutationFn: async (payload: typeof formData) => {
+      if (editingSupplierId) {
+        const res = await api.patch<ApiResponse<Supplier>>(`/suppliers/${editingSupplierId}`, payload);
+        return res.data.data;
+      }
       const res = await api.post<ApiResponse<Supplier>>('/suppliers', payload);
       return res.data.data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+      queryClient.invalidateQueries({ queryKey: ['suppliers-select'] });
       setIsModalOpen(false);
+      setEditingSupplierId(null);
       setFormData({
         supplierCode: '',
         name: '',
@@ -50,13 +59,55 @@ export const Suppliers: React.FC = () => {
       setError(null);
     },
     onError: (err: any) => {
-      setError(err.response?.data?.message || 'Failed to create supplier');
+      setError(err.response?.data?.detail || err.response?.data?.message || 'Failed to save supplier');
     },
   });
 
+  const deactivateMutation = useMutation({
+    mutationFn: async (supplierId: string) => {
+      await api.delete(`/suppliers/${supplierId}`);
+    },
+    onSuccess: () => {
+      setActionError(null);
+      queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+      queryClient.invalidateQueries({ queryKey: ['suppliers-select'] });
+    },
+    onError: (err: any) => {
+      setActionError(err.response?.data?.detail || err.response?.data?.message || 'Failed to deactivate supplier');
+    },
+  });
+
+  const handleOpenCreate = () => {
+    setEditingSupplierId(null);
+    setFormData({
+      supplierCode: '',
+      name: '',
+      taxIdentifier: '',
+      email: '',
+      address: '',
+      defaultCurrency: 'USD',
+    });
+    setError(null);
+    setIsModalOpen(true);
+  };
+
+  const handleOpenEdit = (supplier: Supplier) => {
+    setEditingSupplierId(supplier.id);
+    setFormData({
+      supplierCode: supplier.supplierCode,
+      name: supplier.name,
+      taxIdentifier: supplier.taxIdentifier || '',
+      email: supplier.email || '',
+      address: supplier.address || '',
+      defaultCurrency: supplier.defaultCurrency || 'USD',
+    });
+    setError(null);
+    setIsModalOpen(true);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    createMutation.mutate(formData);
+    saveMutation.mutate(formData);
   };
 
   const filtered = data?.content?.filter((s) => {
@@ -77,7 +128,7 @@ export const Suppliers: React.FC = () => {
         </div>
         {canManage && (
           <button
-            onClick={() => setIsModalOpen(true)}
+            onClick={handleOpenCreate}
             className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-semibold shadow-md shadow-indigo-600/30 transition-all self-start sm:self-auto"
           >
             <Plus className="w-4 h-4" />
@@ -85,6 +136,13 @@ export const Suppliers: React.FC = () => {
           </button>
         )}
       </div>
+
+      {actionError && (
+        <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-center justify-between">
+          <span>{actionError}</span>
+          <button onClick={() => setActionError(null)} className="font-bold text-rose-500 hover:text-rose-700">✕</button>
+        </div>
+      )}
 
       {/* Search */}
       <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex items-center justify-between">
@@ -112,12 +170,13 @@ export const Suppliers: React.FC = () => {
                 <th className="py-3 px-4">Email</th>
                 <th className="py-3 px-4">Currency</th>
                 <th className="py-3 px-4">Status</th>
+                {(canManage || canDeactivate) && <th className="py-3 px-4 text-right">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {isLoading ? (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-400">
+                  <td colSpan={canManage || canDeactivate ? 7 : 6} className="py-8 text-center text-slate-400">
                     Loading suppliers...
                   </td>
                 </tr>
@@ -134,15 +193,44 @@ export const Suppliers: React.FC = () => {
                       {s.defaultCurrency}
                     </td>
                     <td className="py-3.5 px-4">
-                      <span className="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                      <span
+                        className={`px-2 py-0.5 text-[10px] font-semibold rounded-full border ${
+                          s.status === 'ACTIVE'
+                            ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                            : 'bg-slate-100 text-slate-600 border-slate-200'
+                        }`}
+                      >
                         {s.status}
                       </span>
                     </td>
+                    {(canManage || canDeactivate) && (
+                      <td className="py-3.5 px-4 text-right">
+                        <div className="flex items-center justify-end gap-2">
+                          {canManage && (
+                            <button
+                              onClick={() => handleOpenEdit(s)}
+                              className="px-2 py-1 text-[11px] font-semibold bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 rounded"
+                            >
+                              Edit
+                            </button>
+                          )}
+                          {canDeactivate && s.status === 'ACTIVE' && (
+                            <button
+                              onClick={() => deactivateMutation.mutate(s.id)}
+                              disabled={deactivateMutation.isPending}
+                              className="px-2 py-1 text-[11px] font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 rounded border border-rose-200"
+                            >
+                              Deactivate
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))
               ) : (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-400">
+                  <td colSpan={canManage || canDeactivate ? 7 : 6} className="py-8 text-center text-slate-400">
                     No suppliers found. Click "Add Supplier" to register one.
                   </td>
                 </tr>
@@ -179,7 +267,9 @@ export const Suppliers: React.FC = () => {
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="font-bold text-base text-slate-900">Add New Supplier</h3>
+              <h3 className="font-bold text-base text-slate-900">
+                {editingSupplierId ? 'Edit Supplier Profile' : 'Add New Supplier'}
+              </h3>
               <button
                 onClick={() => setIsModalOpen(false)}
                 className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
@@ -265,10 +355,10 @@ export const Suppliers: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={createMutation.isPending}
+                  disabled={saveMutation.isPending}
                   className="px-4 py-1.5 text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg shadow-sm"
                 >
-                  {createMutation.isPending ? 'Saving...' : 'Create Supplier'}
+                  {saveMutation.isPending ? 'Saving...' : editingSupplierId ? 'Save Changes' : 'Create Supplier'}
                 </button>
               </div>
             </form>

@@ -1,12 +1,17 @@
 package com.operationspilot.workflow.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.operationspilot.approval.entity.ApprovalTask;
+import com.operationspilot.approval.repository.ApprovalTaskRepository;
 import com.operationspilot.audit.service.AuditService;
 import com.operationspilot.common.exception.ApiException;
 import com.operationspilot.common.exception.ResourceNotFoundException;
 import com.operationspilot.common.tenant.TenantContext;
 import com.operationspilot.invoice.entity.Invoice;
 import com.operationspilot.invoice.repository.InvoiceRepository;
+import com.operationspilot.validation.dto.PoMatchResult;
+import com.operationspilot.validation.service.PurchaseOrderMatchingService;
 import com.operationspilot.workflow.entity.*;
 import com.operationspilot.workflow.model.*;
 import com.operationspilot.workflow.node.NodeExecutionContext;
@@ -16,6 +21,7 @@ import com.operationspilot.workflow.node.WorkflowNodeExecutor;
 import com.operationspilot.workflow.repository.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,7 +44,10 @@ public class WorkflowEngineService {
     private final WorkflowValidationService validationService;
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
+    private ApprovalTaskRepository approvalTaskRepository;
+    private PurchaseOrderMatchingService poMatchingService;
 
+    @Autowired
     public WorkflowEngineService(
             WorkflowDefinitionRepository definitionRepository,
             WorkflowVersionRepository versionRepository,
@@ -62,11 +71,23 @@ public class WorkflowEngineService {
         this.objectMapper = objectMapper;
     }
 
+    @Autowired(required = false)
+    public void setApprovalTaskRepository(ApprovalTaskRepository approvalTaskRepository) {
+        this.approvalTaskRepository = approvalTaskRepository;
+    }
+
+    @Autowired(required = false)
+    public void setPoMatchingService(PurchaseOrderMatchingService poMatchingService) {
+        this.poMatchingService = poMatchingService;
+    }
+
     @Transactional
     public WorkflowExecution triggerInvoiceWorkflow(UUID invoiceId) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         Invoice invoice = invoiceRepository.findByIdAndOrganizationId(invoiceId, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("Invoice", invoiceId));
+
+        cancelOpenWorkForInvoice(invoice.getId(), "Restarted/reprocessed invoice workflow");
 
         WorkflowDefinition def = definitionRepository.findByOrganizationIdAndStatus(orgId, "ACTIVE")
                 .orElseGet(() -> seedDefaultWorkflowForOrganization(orgId, null));
@@ -97,12 +118,13 @@ public class WorkflowEngineService {
                     .findFirst()
                     .orElseThrow(() -> new ApiException("Workflow has no START node", HttpStatus.INTERNAL_SERVER_ERROR, "CORRUPT_WORKFLOW_GRAPH"));
 
-            executeNodeStep(execution, graph, startNode, new HashMap<>());
+            executeNodeStep(execution, graph, startNode, buildHydratedContext(execution));
 
         } catch (Exception e) {
             log.error("Failed to parse workflow graph: {}", e.getMessage(), e);
             execution.setStatus(WorkflowExecution.Status.FAILED);
             execution.setErrorMessage("Graph execution failed: " + e.getMessage());
+            execution.setCompletedAt(Instant.now());
             executionRepository.save(execution);
         }
 
@@ -111,10 +133,40 @@ public class WorkflowEngineService {
 
     @Transactional
     public void executeNodeStep(WorkflowExecution execution, WorkflowGraph graph, WorkflowNode node, Map<String, Object> contextData) {
-        String idempotencyKey = String.format("%s-%s-1", execution.getId(), node.getId());
-        WorkflowNodeExecution nodeExec = nodeExecutionRepository.findByIdempotencyKey(idempotencyKey)
-                .orElseGet(() -> new WorkflowNodeExecution(execution.getId(), node.getId(), node.getType().name(), idempotencyKey));
+        executeNodeStepInternal(execution, graph, node, contextData, new HashSet<>());
+    }
 
+    private void executeNodeStepInternal(
+            WorkflowExecution execution,
+            WorkflowGraph graph,
+            WorkflowNode node,
+            Map<String, Object> contextData,
+            Set<String> visitedInRun) {
+        if (!visitedInRun.add(node.getId())) {
+            execution.setStatus(WorkflowExecution.Status.FAILED);
+            execution.setErrorCode("WORKFLOW_CYCLE_DETECTED");
+            execution.setErrorMessage("Cycle detected during execution at node " + node.getId());
+            execution.setCompletedAt(Instant.now());
+            executionRepository.save(execution);
+            return;
+        }
+
+        List<WorkflowNodeExecution> rawAttempts =
+                nodeExecutionRepository.findByWorkflowExecutionIdAndNodeIdOrderByAttemptNumberAsc(execution.getId(), node.getId());
+        List<WorkflowNodeExecution> priorAttempts = rawAttempts != null ? rawAttempts : Collections.emptyList();
+        WorkflowNodeExecution latestAttempt = priorAttempts.isEmpty() ? null : priorAttempts.get(priorAttempts.size() - 1);
+        if (latestAttempt != null && latestAttempt.getStatus() == WorkflowNodeExecution.Status.COMPLETED) {
+            advanceOutgoingNodes(execution, graph, node, contextData, null, visitedInRun);
+            return;
+        }
+
+        int attemptNumber = priorAttempts.stream()
+                .mapToInt(WorkflowNodeExecution::getAttemptNumber)
+                .max()
+                .orElse(0) + 1;
+        String idempotencyKey = String.format("%s-%s-%d", execution.getId(), node.getId(), attemptNumber);
+        WorkflowNodeExecution nodeExec = new WorkflowNodeExecution(execution.getId(), node.getId(), node.getType().name(), idempotencyKey);
+        nodeExec.setAttemptNumber(attemptNumber);
         nodeExec.setStatus(WorkflowNodeExecution.Status.RUNNING);
         nodeExec.setStartedAt(Instant.now());
         nodeExec = nodeExecutionRepository.save(nodeExec);
@@ -130,7 +182,12 @@ public class WorkflowEngineService {
         );
 
         long startMs = System.currentTimeMillis();
-        NodeExecutionResult result = executor.execute(ctx, node.getConfig());
+        NodeExecutionResult result;
+        try {
+            result = executor.execute(ctx, node.getConfig());
+        } catch (Exception ex) {
+            result = NodeExecutionResult.failed("Unhandled executor exception: " + ex.getMessage());
+        }
         long duration = System.currentTimeMillis() - startMs;
 
         nodeExec.setDurationMs(duration);
@@ -166,18 +223,25 @@ public class WorkflowEngineService {
             return;
         }
 
-        // Advance to next node(s)
+        advanceOutgoingNodes(execution, graph, node, contextData, result.getSelectedBranch(), visitedInRun);
+    }
+
+    private void advanceOutgoingNodes(
+            WorkflowExecution execution,
+            WorkflowGraph graph,
+            WorkflowNode node,
+            Map<String, Object> contextData,
+            String selectedBranch,
+            Set<String> visitedInRun) {
         List<WorkflowEdge> outgoing = graph.getOutgoingEdges(node.getId());
         for (WorkflowEdge edge : outgoing) {
-            if (result.getSelectedBranch() != null) {
-                if (edge.getConditionBranch() != null && !edge.getConditionBranch().equalsIgnoreCase(result.getSelectedBranch())) {
-                    continue; // Skip branch
-                }
+            if (selectedBranch != null && edge.getConditionBranch() != null
+                    && !edge.getConditionBranch().equalsIgnoreCase(selectedBranch)) {
+                continue;
             }
-
             WorkflowNode nextNode = graph.findNode(edge.getTarget());
             if (nextNode != null) {
-                executeNodeStep(execution, graph, nextNode, contextData);
+                executeNodeStepInternal(execution, graph, nextNode, contextData, visitedInRun);
             }
         }
     }
@@ -191,20 +255,24 @@ public class WorkflowEngineService {
             return;
         }
 
-        WorkflowVersion version = versionRepository.findById(execution.getWorkflowVersionId())
-                .orElseThrow(() -> new ResourceNotFoundException("WorkflowVersion", execution.getWorkflowVersionId()));
+        final UUID versionId = execution.getWorkflowVersionId();
+        WorkflowVersion version = versionRepository.findById(versionId)
+                .orElseThrow(() -> new ResourceNotFoundException("WorkflowVersion", versionId));
 
+        UUID previousTenant = TenantContext.getCurrentTenant();
         try {
+            TenantContext.setCurrentTenant(execution.getOrganizationId());
             WorkflowGraph graph = objectMapper.readValue(version.getGraphDefinitionJson(), WorkflowGraph.class);
             execution.setStatus(WorkflowExecution.Status.RUNNING);
             executionRepository.save(execution);
 
-            // Complete the waiting node execution and advance down outgoing edges
+            Map<String, Object> contextData = buildHydratedContext(execution);
             List<WorkflowNodeExecution> waitingNodes = nodeExecutionRepository.findByWorkflowExecutionIdOrderByCreatedAtAsc(workflowExecutionId)
                     .stream()
                     .filter(ne -> ne.getStatus() == WorkflowNodeExecution.Status.WAITING_APPROVAL)
                     .toList();
 
+            Set<String> visited = new HashSet<>();
             for (WorkflowNodeExecution waitingNode : waitingNodes) {
                 waitingNode.setStatus(WorkflowNodeExecution.Status.COMPLETED);
                 waitingNode.setCompletedAt(Instant.now());
@@ -212,17 +280,142 @@ public class WorkflowEngineService {
 
                 WorkflowNode node = graph.findNode(waitingNode.getNodeId());
                 if (node != null) {
-                    List<WorkflowEdge> edges = graph.getOutgoingEdges(node.getId());
-                    for (WorkflowEdge edge : edges) {
-                        WorkflowNode next = graph.findNode(edge.getTarget());
-                        if (next != null) {
-                            executeNodeStep(execution, graph, next, new HashMap<>());
-                        }
-                    }
+                    advanceOutgoingNodes(execution, graph, node, contextData, null, visited);
                 }
             }
         } catch (Exception e) {
             log.error("Failed to resume workflow {}: {}", workflowExecutionId, e.getMessage(), e);
+            execution.setStatus(WorkflowExecution.Status.FAILED);
+            execution.setErrorCode("RESUME_FAILED");
+            execution.setErrorMessage("Workflow resume failed: " + e.getMessage());
+            execution.setCompletedAt(Instant.now());
+            executionRepository.save(execution);
+        } finally {
+            if (previousTenant != null) {
+                TenantContext.setCurrentTenant(previousTenant);
+            } else {
+                TenantContext.clear();
+            }
+        }
+    }
+
+    @Transactional
+    public WorkflowExecution resumeManualReview(UUID invoiceId) {
+        UUID orgId = TenantContext.requireCurrentTenant();
+        Invoice invoice = invoiceRepository.findByIdAndOrganizationId(invoiceId, orgId)
+                .orElseThrow(() -> new ResourceNotFoundException("Invoice", invoiceId));
+
+        WorkflowExecution execution = null;
+        if (invoice.getWorkflowExecutionId() != null) {
+            execution = executionRepository.findByIdAndOrganizationId(invoice.getWorkflowExecutionId(), orgId).orElse(null);
+        }
+        if (execution == null) {
+            execution = executionRepository.findByBusinessReferenceIdOrderByCreatedAtDesc(invoiceId).stream()
+                    .filter(e -> orgId.equals(e.getOrganizationId()) && e.getStatus() == WorkflowExecution.Status.WAITING_APPROVAL)
+                    .findFirst()
+                    .orElse(null);
+        }
+
+        if (execution == null || execution.getStatus() != WorkflowExecution.Status.WAITING_APPROVAL) {
+            return execution;
+        }
+
+        final UUID versionId = execution.getWorkflowVersionId();
+        WorkflowVersion version = versionRepository.findById(versionId)
+                .orElseThrow(() -> new ResourceNotFoundException("WorkflowVersion", versionId));
+
+        try {
+            WorkflowGraph graph = objectMapper.readValue(version.getGraphDefinitionJson(), WorkflowGraph.class);
+            List<WorkflowNodeExecution> reviewNodes = nodeExecutionRepository.findByWorkflowExecutionIdOrderByCreatedAtAsc(execution.getId())
+                    .stream()
+                    .filter(ne -> ne.getStatus() == WorkflowNodeExecution.Status.WAITING_APPROVAL
+                            && NodeType.MANUAL_REVIEW.name().equals(ne.getNodeType()))
+                    .toList();
+
+            if (reviewNodes.isEmpty()) {
+                return execution;
+            }
+
+            execution.setStatus(WorkflowExecution.Status.RUNNING);
+            executionRepository.save(execution);
+
+            Map<String, Object> contextData = buildHydratedContext(execution);
+            Set<String> visited = new HashSet<>();
+            for (WorkflowNodeExecution reviewNode : reviewNodes) {
+                reviewNode.setStatus(WorkflowNodeExecution.Status.COMPLETED);
+                reviewNode.setCompletedAt(Instant.now());
+                nodeExecutionRepository.save(reviewNode);
+
+                WorkflowNode node = graph.findNode(reviewNode.getNodeId());
+                if (node != null) {
+                    advanceOutgoingNodes(execution, graph, node, contextData, null, visited);
+                }
+            }
+            return execution;
+        } catch (Exception e) {
+            execution.setStatus(WorkflowExecution.Status.FAILED);
+            execution.setErrorCode("MANUAL_REVIEW_RESUME_FAILED");
+            execution.setErrorMessage("Manual review resume failed: " + e.getMessage());
+            execution.setCompletedAt(Instant.now());
+            return executionRepository.save(execution);
+        }
+    }
+
+    public Map<String, Object> buildHydratedContext(WorkflowExecution execution) {
+        Map<String, Object> context = new HashMap<>();
+        if (execution == null || execution.getBusinessReferenceId() == null) {
+            return context;
+        }
+        invoiceRepository.findById(execution.getBusinessReferenceId()).ifPresent(invoice -> {
+            context.put("totalAmount", invoice.getTotalAmount());
+            context.put("subtotal", invoice.getSubtotal());
+            context.put("taxAmount", invoice.getTaxAmount());
+            context.put("currency", invoice.getCurrency());
+            if (invoice.getValidationStatus() != null) {
+                context.put("validationStatus", invoice.getValidationStatus().name());
+            }
+            if (invoice.getExtractedData() != null && !invoice.getExtractedData().isBlank()) {
+                try {
+                    JsonNode root = objectMapper.readTree(invoice.getExtractedData());
+                    if (root.hasNonNull("averageConfidence")) {
+                        context.put("averageConfidence", root.get("averageConfidence").asDouble());
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            if (poMatchingService != null) {
+                try {
+                    PoMatchResult poMatchResult = poMatchingService.matchInvoice(invoice);
+                    context.put("poMatchResult", poMatchResult);
+                    context.put("poMatchOutcome", poMatchResult.getOutcome().name());
+                } catch (Exception ignored) {
+                }
+            }
+        });
+        return context;
+    }
+
+    private void cancelOpenWorkForInvoice(UUID invoiceId, String reason) {
+        if (approvalTaskRepository != null) {
+            List<ApprovalTask> tasks = approvalTaskRepository.findByInvoiceId(invoiceId);
+            if (tasks != null) {
+                for (ApprovalTask task : tasks) {
+                    if (task.getStatus() == ApprovalTask.Status.PENDING) {
+                        task.setStatus(ApprovalTask.Status.CANCELLED);
+                        task.setUpdatedAt(Instant.now());
+                        approvalTaskRepository.save(task);
+                    }
+                }
+            }
+        }
+        List<WorkflowExecution> activeExecutions = executionRepository.findByBusinessReferenceIdOrderByCreatedAtDesc(invoiceId);
+        if (activeExecutions != null) {
+            for (WorkflowExecution exec : activeExecutions) {
+                if (exec.getStatus() == WorkflowExecution.Status.RUNNING
+                        || exec.getStatus() == WorkflowExecution.Status.WAITING_APPROVAL) {
+                    cancelWorkflowExecution(exec.getId(), reason);
+                }
+            }
         }
     }
 
@@ -241,9 +434,11 @@ public class WorkflowEngineService {
 
     @Transactional
     public WorkflowExecution startWorkflow(UUID workflowDefinitionId, UUID invoiceId) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         Invoice invoice = invoiceRepository.findByIdAndOrganizationId(invoiceId, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("Invoice", invoiceId));
+
+        cancelOpenWorkForInvoice(invoice.getId(), "Started new workflow execution");
 
         WorkflowDefinition def = definitionRepository.findByIdAndOrganizationId(workflowDefinitionId, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("WorkflowDefinition", workflowDefinitionId));
@@ -273,11 +468,12 @@ public class WorkflowEngineService {
                     .findFirst()
                     .orElseThrow(() -> new ApiException("Workflow has no START node", HttpStatus.INTERNAL_SERVER_ERROR, "CORRUPT_WORKFLOW_GRAPH"));
 
-            executeNodeStep(execution, graph, startNode, new HashMap<>());
+            executeNodeStep(execution, graph, startNode, buildHydratedContext(execution));
         } catch (Exception e) {
             log.error("Failed to execute workflow: {}", e.getMessage(), e);
             execution.setStatus(WorkflowExecution.Status.FAILED);
             execution.setErrorMessage("Graph execution failed: " + e.getMessage());
+            execution.setCompletedAt(Instant.now());
             executionRepository.save(execution);
         }
 
@@ -286,7 +482,7 @@ public class WorkflowEngineService {
 
     @Transactional
     public WorkflowExecution retryExecution(UUID executionId) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         WorkflowExecution execution = executionRepository.findByIdAndOrganizationId(executionId, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("WorkflowExecution", executionId));
 
@@ -295,8 +491,9 @@ public class WorkflowEngineService {
                     HttpStatus.CONFLICT, "EXECUTION_NOT_FAILED");
         }
 
-        WorkflowVersion version = versionRepository.findById(execution.getWorkflowVersionId())
-                .orElseThrow(() -> new ResourceNotFoundException("WorkflowVersion", execution.getWorkflowVersionId()));
+        final UUID versionId = execution.getWorkflowVersionId();
+        WorkflowVersion version = versionRepository.findById(versionId)
+                .orElseThrow(() -> new ResourceNotFoundException("WorkflowVersion", versionId));
 
         try {
             WorkflowGraph graph = objectMapper.readValue(version.getGraphDefinitionJson(), WorkflowGraph.class);
@@ -322,12 +519,13 @@ public class WorkflowEngineService {
             execution.setStatus(WorkflowExecution.Status.RUNNING);
             execution.setErrorCode(null);
             execution.setErrorMessage(null);
+            execution.setCompletedAt(null);
             executionRepository.save(execution);
 
             auditService.recordSystemEvent(orgId, "WORKFLOW_RETRY_INITIATED", "WORKFLOW_EXECUTION",
                     execution.getId().toString(), "FAILED", "RUNNING");
 
-            executeNodeStep(execution, graph, targetNode, new HashMap<>());
+            executeNodeStep(execution, graph, targetNode, buildHydratedContext(execution));
             return execution;
         } catch (Exception e) {
             log.error("Failed to retry execution {}: {}", executionId, e.getMessage(), e);
@@ -337,7 +535,7 @@ public class WorkflowEngineService {
 
     @Transactional
     public WorkflowExecution replayExecution(UUID executionId) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         WorkflowExecution execution = executionRepository.findByIdAndOrganizationId(executionId, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("WorkflowExecution", executionId));
 

@@ -30,6 +30,9 @@ public class IntegrationConfig {
     @Column(name = "api_key_masked")
     private String apiKeyMasked;
 
+    @Column(name = "encrypted_api_key", columnDefinition = "TEXT")
+    private String encryptedApiKey;
+
     @Column(nullable = false)
     private String status = "ACTIVE";
 
@@ -111,6 +114,14 @@ public class IntegrationConfig {
 
     public void setApiKeyMasked(String apiKeyMasked) {
         this.apiKeyMasked = apiKeyMasked;
+    }
+
+    public String getEncryptedApiKey() {
+        return encryptedApiKey;
+    }
+
+    public void setEncryptedApiKey(String encryptedApiKey) {
+        this.encryptedApiKey = encryptedApiKey;
     }
 
     public String getStatus() {

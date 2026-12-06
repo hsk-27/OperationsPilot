@@ -112,7 +112,7 @@ class AuthServiceTest {
                 RefreshTokenSessionRepository.class.getClassLoader(),
                 new Class<?>[]{RefreshTokenSessionRepository.class},
                 (proxy, method, args) -> {
-                    if ("findByTokenHash".equals(method.getName())) {
+                    if ("findByTokenHash".equals(method.getName()) || "findByTokenHashForUpdate".equals(method.getName())) {
                         return Optional.ofNullable(foundRefreshToken);
                     }
                     if ("revokeAllByUserId".equals(method.getName())) {

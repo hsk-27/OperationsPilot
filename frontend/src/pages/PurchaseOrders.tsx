@@ -24,7 +24,7 @@ export const PurchaseOrders: React.FC = () => {
     issueDate: new Date().toISOString().split('T')[0],
     currency: 'USD',
     lines: [
-      { sku: '', description: 'Cloud Computing Infrastructure Services', quantity: 1, unitPrice: 1200.0, taxRate: 0.1 },
+      { sku: '', description: 'Cloud Computing Infrastructure Services', quantity: 1, unitPrice: 1200.0, taxRate: 10 },
     ],
   });
 
@@ -57,7 +57,7 @@ export const PurchaseOrders: React.FC = () => {
         supplierId: '',
         issueDate: new Date().toISOString().split('T')[0],
         currency: 'USD',
-        lines: [{ sku: '', description: '', quantity: 1, unitPrice: 0, taxRate: 0.1 }],
+        lines: [{ sku: '', description: '', quantity: 1, unitPrice: 0, taxRate: 10 }],
       });
       setError(null);
     },
@@ -86,7 +86,7 @@ export const PurchaseOrders: React.FC = () => {
   const handleAddLine = () => {
     setFormData({
       ...formData,
-      lines: [...formData.lines, { sku: '', description: '', quantity: 1, unitPrice: 0, taxRate: 0.1 }],
+      lines: [...formData.lines, { sku: '', description: '', quantity: 1, unitPrice: 0, taxRate: 10 }],
     });
   };
 
@@ -418,7 +418,7 @@ export const PurchaseOrders: React.FC = () => {
                           />
                         </div>
                         <div>
-                          <label className="text-[10px] text-slate-500">Tax Rate</label>
+                          <label className="text-[10px] text-slate-500">Tax Rate (%)</label>
                           <input
                             type="number"
                             step="0.01"

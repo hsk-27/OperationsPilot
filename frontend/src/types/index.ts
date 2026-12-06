@@ -345,6 +345,7 @@ export interface IntegrationConfig {
   endpointUrl?: string;
   authType: string;
   apiKeyMasked?: string;
+  hasApiKey?: boolean;
   status: string;
   lastTestedAt?: string;
   lastTestResult?: string;

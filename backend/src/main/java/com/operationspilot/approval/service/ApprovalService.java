@@ -95,7 +95,7 @@ public class ApprovalService {
 
     @Transactional(readOnly = true)
     public PagedResponse<ApprovalTaskDto> getInbox(Pageable pageable) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         Page<ApprovalTask> page = taskRepository.findByOrganizationIdAndStatus(orgId, ApprovalTask.Status.PENDING, pageable);
         return PagedResponse.from(page.map(task -> {
             Invoice inv = invoiceRepository.findById(task.getInvoiceId()).orElse(null);
@@ -105,7 +105,7 @@ public class ApprovalService {
 
     @Transactional(readOnly = true)
     public ApprovalTaskDto getTask(UUID taskId) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         ApprovalTask task = taskRepository.findByIdAndOrganizationId(taskId, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("ApprovalTask", taskId));
 
@@ -115,7 +115,7 @@ public class ApprovalService {
 
     @Transactional
     public synchronized ApprovalDecision decide(UUID taskId, UUID actorUserId, ApprovalDecisionRequest request) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         ApprovalTask task = taskRepository.findByIdAndOrganizationId(taskId, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("ApprovalTask", taskId));
 
@@ -174,6 +174,8 @@ public class ApprovalService {
             workflowEngineService.resumeWorkflowAfterApproval(task.getWorkflowExecutionId());
         } else if (request.getDecision() == DecisionType.REJECTED && task.getWorkflowExecutionId() != null) {
             workflowEngineService.cancelWorkflowExecution(task.getWorkflowExecutionId(), "REJECTED_BY_APPROVER: " + request.getComments());
+        } else if (request.getDecision() == DecisionType.CHANGES_REQUESTED && task.getWorkflowExecutionId() != null) {
+            workflowEngineService.cancelWorkflowExecution(task.getWorkflowExecutionId(), "CHANGES_REQUESTED: " + request.getComments());
         }
 
         return decision;
@@ -181,7 +183,7 @@ public class ApprovalService {
 
     @Transactional
     public ApprovalTaskDto escalate(UUID taskId, UUID actorUserId, String reason) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         ApprovalTask task = taskRepository.findByIdAndOrganizationId(taskId, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("ApprovalTask", taskId));
 

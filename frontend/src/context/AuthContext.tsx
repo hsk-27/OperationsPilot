@@ -1,5 +1,10 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import api from '../api/client';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import api, {
+  getAccessToken,
+  refreshSessionSingleFlight,
+  registerAuthCallbacks,
+  setAccessToken,
+} from '../api/client';
 import { User, Organization, AuthResponse, ApiResponse, Role } from '../types';
 
 interface AuthContextType {
@@ -26,97 +31,85 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const purgeLegacyBrowserStorage = () => {
+  try {
+    localStorage.removeItem('opspilot_access_token');
+    localStorage.removeItem('opspilot_user');
+    localStorage.removeItem('opspilot_org');
+    sessionStorage.removeItem('opspilot_access_token');
+  } catch {
+    // Ignore storage access errors in constrained browser environments
+  }
+};
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(() => {
-    const saved = localStorage.getItem('opspilot_user');
-    return saved ? JSON.parse(saved) : null;
-  });
-  const [organization, setOrganization] = useState<Organization | null>(() => {
-    const saved = localStorage.getItem('opspilot_org');
-    return saved ? JSON.parse(saved) : null;
-  });
-  const [token, setToken] = useState<string | null>(() => {
-    return localStorage.getItem('opspilot_access_token');
-  });
+  const [user, setUser] = useState<User | null>(null);
+  const [organization, setOrganization] = useState<Organization | null>(null);
+  const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  useEffect(() => {
-    const verifyAuth = async () => {
-      const storedToken = localStorage.getItem('opspilot_access_token');
-      if (storedToken) {
-        try {
-          const res = await api.get<ApiResponse<User>>('/auth/me');
-          if (res.data?.data) {
-            setUser(res.data.data);
-            localStorage.setItem('opspilot_user', JSON.stringify(res.data.data));
-          }
-        } catch {
-          // Token expired or invalid
-          localStorage.removeItem('opspilot_access_token');
-          localStorage.removeItem('opspilot_user');
-          localStorage.removeItem('opspilot_org');
-          setUser(null);
-          setOrganization(null);
-          setToken(null);
-        }
-      }
-      setIsLoading(false);
-    };
-
-    verifyAuth();
+  const applySession = useCallback((authData: AuthResponse) => {
+    setAccessToken(authData.accessToken);
+    setToken(authData.accessToken);
+    setUser(authData.user);
+    setOrganization(authData.organization ?? null);
   }, []);
 
-  const persistSession = (accessToken: string, authUser: User, authOrg?: Organization | null) => {
-    localStorage.setItem('opspilot_access_token', accessToken);
-    localStorage.setItem('opspilot_user', JSON.stringify(authUser));
-    if (authOrg) {
-      localStorage.setItem('opspilot_org', JSON.stringify(authOrg));
-      setOrganization(authOrg);
-    } else {
-      localStorage.removeItem('opspilot_org');
-      setOrganization(null);
-    }
-    setToken(accessToken);
-    setUser(authUser);
-  };
+  const clearSessionState = useCallback(() => {
+    setAccessToken(null);
+    setToken(null);
+    setUser(null);
+    setOrganization(null);
+    purgeLegacyBrowserStorage();
+  }, []);
+
+  useEffect(() => {
+    registerAuthCallbacks({
+      onTokenRefreshed: applySession,
+      onAuthFailure: clearSessionState,
+    });
+    return () => {
+      registerAuthCallbacks(null);
+    };
+  }, [applySession, clearSessionState]);
+
+  useEffect(() => {
+    let active = true;
+    purgeLegacyBrowserStorage();
+
+    const restoreSession = async () => {
+      try {
+        if (!getAccessToken()) {
+          const restored = await refreshSessionSingleFlight();
+          if (active && restored?.accessToken && restored.user) {
+            applySession(restored);
+          }
+        }
+      } finally {
+        if (active) {
+          setIsLoading(false);
+        }
+      }
+    };
+
+    restoreSession();
+
+    return () => {
+      active = false;
+    };
+  }, [applySession]);
 
   const login = async (email: string, password: string) => {
     const res = await api.post<ApiResponse<AuthResponse>>('/auth/login', { email, password });
-    const { accessToken, user: authUser, organization: authOrg } = res.data.data;
-    persistSession(accessToken, authUser, authOrg);
+    applySession(res.data.data);
   };
 
   const guestLogin = async () => {
-    try {
-      const res = await api.post<ApiResponse<AuthResponse>>('/auth/guest');
-      if (res.data?.data) {
-        const { accessToken, user: authUser, organization: authOrg } = res.data.data;
-        persistSession(accessToken, authUser, authOrg);
-        return;
-      }
-    } catch {
-      // Fallback guest session for offline / standalone preview testing
-      const mockUser: User = {
-        id: '00000000-0000-0000-0000-000000000001',
-        email: 'guest@opspilot.io',
-        firstName: 'Guest',
-        lastName: 'Tester',
-        role: 'OWNER',
-        organizationId: '00000000-0000-0000-0000-000000000002',
-        status: 'ACTIVE',
-        createdAt: new Date().toISOString(),
-      };
-      const mockOrg: Organization = {
-        id: '00000000-0000-0000-0000-000000000002',
-        name: 'Global Logistics Enterprise',
-        slug: 'global-logistics',
-        defaultCurrency: 'USD',
-        timezone: 'UTC',
-        status: 'ACTIVE',
-        createdAt: new Date().toISOString(),
-      };
-      persistSession('mock_guest_jwt_token_for_testing', mockUser, mockOrg);
+    const res = await api.post<ApiResponse<AuthResponse>>('/auth/guest');
+    if (!res.data?.data) {
+      throw new Error('Guest login did not return a valid session');
     }
+    applySession(res.data.data);
   };
 
   const register = async (data: {
@@ -130,8 +123,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     organizationSlug?: string;
   }) => {
     const res = await api.post<ApiResponse<AuthResponse>>('/auth/register', data);
-    const { accessToken, user: authUser, organization: authOrg } = res.data.data;
-    persistSession(accessToken, authUser, authOrg);
+    applySession(res.data.data);
   };
 
   const logout = async () => {
@@ -140,12 +132,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {
       // Ignore network errors on logout
     } finally {
-      localStorage.removeItem('opspilot_access_token');
-      localStorage.removeItem('opspilot_user');
-      localStorage.removeItem('opspilot_org');
-      setToken(null);
-      setUser(null);
-      setOrganization(null);
+      clearSessionState();
     }
   };
 

@@ -106,7 +106,7 @@ public class OrderService {
         }
 
         // Validate products and compute totals using trusted catalog data
-        Money total = Money.zero("USD");
+        Money total = null;
         Map<String, Integer> skuQuantities = new HashMap<>();
 
         for (CartItem item : cartItems) {
@@ -118,7 +118,14 @@ public class OrderService {
             }
 
             Money itemPrice = Money.of(product.getPrice(), product.getCurrency()).multiply(item.getQuantity());
-            total = total.add(itemPrice);
+            if (total == null) {
+                total = itemPrice;
+            } else {
+                if (!total.currency().equalsIgnoreCase(product.getCurrency())) {
+                    throw new BusinessRuleViolationException("Cannot mix different product currencies in a single order");
+                }
+                total = total.add(itemPrice);
+            }
             skuQuantities.put(item.getSku(), item.getQuantity());
         }
 
@@ -192,6 +199,11 @@ public class OrderService {
             throw new UnauthorizedException("You are not authorized to cancel this order");
         }
 
+        if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
+            throw new BusinessRuleViolationException(
+                    "Only unpaid orders (PENDING_PAYMENT) can be cancelled directly. Use returns & refunds for paid orders.");
+        }
+
         order.transitionTo(OrderStatus.CANCELLED);
         orderRepository.save(order);
 
@@ -218,7 +230,7 @@ public class OrderService {
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found: " + orderId));
 
-        boolean isAdmin = user.getRole() == Role.ADMIN || user.getRole() == Role.OWNER;
+        boolean isAdmin = user.getRole() == Role.ADMIN;
         boolean isOwner = order.getCustomer().getId().equals(user.getId());
 
         if (!isAdmin && !isOwner) {

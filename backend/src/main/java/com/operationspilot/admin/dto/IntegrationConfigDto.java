@@ -14,6 +14,7 @@ public class IntegrationConfigDto {
     private String endpointUrl;
     private String authType;
     private String apiKeyMasked;
+    private boolean hasApiKey;
     private String status;
     private Instant lastTestedAt;
     private String lastTestResult;
@@ -31,6 +32,7 @@ public class IntegrationConfigDto {
         dto.setEndpointUrl(entity.getEndpointUrl());
         dto.setAuthType(entity.getAuthType());
         dto.setApiKeyMasked(entity.getApiKeyMasked());
+        dto.setHasApiKey(entity.getEncryptedApiKey() != null && !entity.getEncryptedApiKey().isBlank());
         dto.setStatus(entity.getStatus());
         dto.setLastTestedAt(entity.getLastTestedAt());
         dto.setLastTestResult(entity.getLastTestResult());
@@ -92,6 +94,14 @@ public class IntegrationConfigDto {
 
     public void setApiKeyMasked(String apiKeyMasked) {
         this.apiKeyMasked = apiKeyMasked;
+    }
+
+    public boolean isHasApiKey() {
+        return hasApiKey;
+    }
+
+    public void setHasApiKey(boolean hasApiKey) {
+        this.hasApiKey = hasApiKey;
     }
 
     public String getStatus() {

@@ -13,6 +13,7 @@ import {
   Shield,
   Zap,
   Globe,
+  Pencil,
 } from 'lucide-react';
 
 export const Settings: React.FC = () => {
@@ -121,27 +122,82 @@ export const Settings: React.FC = () => {
         apiKey: '',
       });
     },
+    onError: (err: any) => {
+      setIntegrationError(err.response?.data?.detail || err.response?.data?.message || 'Failed to create integration');
+    },
+  });
+
+  // Edit integration state
+  const [editingIntegration, setEditingIntegration] = useState<IntegrationConfig | null>(null);
+  const [editForm, setEditForm] = useState({
+    name: '',
+    endpointUrl: '',
+    authType: 'API_KEY',
+    status: 'ACTIVE',
+    apiKey: '',
+    clearApiKey: false,
+  });
+
+  const openEditModal = (item: IntegrationConfig) => {
+    setIntegrationError(null);
+    setEditingIntegration(item);
+    setEditForm({
+      name: item.name,
+      endpointUrl: item.endpointUrl || '',
+      authType: item.authType || 'API_KEY',
+      status: item.status || 'ACTIVE',
+      apiKey: '',
+      clearApiKey: false,
+    });
+  };
+
+  const updateIntegrationMutation = useMutation({
+    mutationFn: async ({ id, payload }: { id: string; payload: typeof editForm }) => {
+      const body: Record<string, unknown> = {
+        name: payload.name,
+        endpointUrl: payload.endpointUrl,
+        authType: payload.authType,
+        status: payload.status,
+        clearApiKey: payload.clearApiKey,
+      };
+      if (!payload.clearApiKey && payload.apiKey.trim()) {
+        body.apiKey = payload.apiKey.trim();
+      }
+      const res = await api.patch<ApiResponse<IntegrationConfig>>(`/integrations/${id}`, body);
+      return res.data.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['integrations'] });
+      setEditingIntegration(null);
+      setIntegrationError(null);
+    },
+    onError: (err: any) => {
+      setIntegrationError(err.response?.data?.detail || err.response?.data?.message || 'Failed to update integration');
+    },
   });
 
   // Test integration mutation
   const [testingId, setTestingId] = useState<string | null>(null);
-  const [testResult, setTestResult] = useState<{ id: string; message: string; latencyMs: number } | null>(null);
+  const [testResult, setTestResult] = useState<{ id: string; status: string; result: string; message: string; latencyMs: number } | null>(null);
+  const [integrationError, setIntegrationError] = useState<string | null>(null);
 
   const testIntegrationMutation = useMutation({
     mutationFn: async (id: string) => {
       setTestingId(id);
-      const res = await api.post<ApiResponse<{ status: string; message: string; latencyMs: number }>>(
+      const res = await api.post<ApiResponse<{ status: string; result: string; message: string; latencyMs: number }>>(
         `/integrations/${id}/test`
       );
       return { id, ...res.data.data };
     },
     onSuccess: (data) => {
+      setIntegrationError(null);
       queryClient.invalidateQueries({ queryKey: ['integrations'] });
       setTestResult(data);
       setTestingId(null);
-      setTimeout(() => setTestResult(null), 5000);
+      setTimeout(() => setTestResult(null), 6000);
     },
-    onError: () => {
+    onError: (err: any) => {
+      setIntegrationError(err.response?.data?.detail || err.response?.data?.message || 'Integration test request failed');
       setTestingId(null);
     },
   });
@@ -323,13 +379,35 @@ export const Settings: React.FC = () => {
             </button>
           </div>
 
+          {integrationError && (
+            <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl flex items-center gap-2.5 text-rose-800 text-sm">
+              <AlertCircle className="w-5 h-5 text-rose-600 flex-shrink-0" />
+              <span>{integrationError}</span>
+            </div>
+          )}
+
           {testResult && (
-            <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between text-emerald-800 text-sm">
+            <div
+              className={`p-4 border rounded-xl flex items-center justify-between text-sm ${
+                testResult.result === 'FAILED' || testResult.status === 'UNREACHABLE'
+                  ? 'bg-rose-50 border-rose-200 text-rose-800'
+                  : testResult.result === 'SIMULATED'
+                  ? 'bg-amber-50 border-amber-200 text-amber-800'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              }`}
+            >
               <div className="flex items-center gap-2.5">
-                <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0" />
-                <span>{testResult.message}</span>
+                {testResult.result === 'FAILED' || testResult.status === 'UNREACHABLE' ? (
+                  <AlertCircle className="w-5 h-5 text-rose-600 flex-shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0" />
+                )}
+                <span>
+                  <strong className="mr-1.5">[{testResult.status}]</strong>
+                  {testResult.message}
+                </span>
               </div>
-              <span className="px-2.5 py-1 bg-emerald-100 font-mono text-xs rounded-full font-medium">
+              <span className="px-2.5 py-1 bg-white/80 font-mono text-xs rounded-full font-medium">
                 Latency: {testResult.latencyMs}ms
               </span>
             </div>
@@ -360,7 +438,11 @@ export const Settings: React.FC = () => {
                     <span className="font-semibold text-slate-700">Endpoint:</span> {item.endpointUrl || 'Local ERP Simulator Mock'}
                   </p>
                   <p>
-                    <span className="font-semibold text-slate-700">Auth:</span> {item.authType} ({item.apiKeyMasked || 'Mock Credential'})
+                    <span className="font-semibold text-slate-700">Auth:</span> {item.authType} (
+                    {item.hasApiKey
+                      ? `Encrypted ${item.apiKeyMasked || '••••'}`
+                      : item.apiKeyMasked || 'No Key Configured'}
+                    )
                   </p>
                   {item.lastTestedAt && (
                     <p className="text-[11px] text-slate-400">
@@ -369,20 +451,29 @@ export const Settings: React.FC = () => {
                   )}
                 </div>
 
-                <div className="pt-2 flex items-center justify-between">
-                  <span className="text-[11px] text-slate-400">Deterministic Adapter</span>
-                  <button
-                    onClick={() => testIntegrationMutation.mutate(item.id)}
-                    disabled={testingId === item.id}
-                    className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg transition-colors"
-                  >
-                    {testingId === item.id ? (
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-600" />
-                    ) : (
-                      <Zap className="w-3.5 h-3.5 text-amber-500" />
-                    )}
-                    Test Connection
-                  </button>
+                <div className="pt-2 flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-400">AES-GCM Protected</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => openEditModal(item)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg transition-colors"
+                    >
+                      <Pencil className="w-3 h-3 text-slate-500" />
+                      Edit
+                    </button>
+                    <button
+                      onClick={() => testIntegrationMutation.mutate(item.id)}
+                      disabled={testingId === item.id}
+                      className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg transition-colors"
+                    >
+                      {testingId === item.id ? (
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-600" />
+                      ) : (
+                        <Zap className="w-3.5 h-3.5 text-amber-500" />
+                      )}
+                      Test Connection
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -469,7 +560,115 @@ export const Settings: React.FC = () => {
                     disabled={!newIntegration.name || createIntegrationMutation.isPending}
                     className="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm"
                   >
-                    Save & Activate
+                    Save &amp; Activate
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Edit Integration Modal */}
+          {editingIntegration && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+              <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4">
+                <div className="flex items-center justify-between border-b pb-3">
+                  <h3 className="font-bold text-slate-900 text-base">Update ERP Integration</h3>
+                  <button onClick={() => setEditingIntegration(null)} className="text-slate-400 hover:text-slate-600">✕</button>
+                </div>
+
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Integration Name</label>
+                    <input
+                      type="text"
+                      value={editForm.name}
+                      onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                      className="w-full px-3 py-2 text-sm border rounded-lg focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Endpoint URL</label>
+                    <input
+                      type="url"
+                      value={editForm.endpointUrl}
+                      onChange={(e) => setEditForm({ ...editForm, endpointUrl: e.target.value })}
+                      className="w-full px-3 py-2 text-sm border rounded-lg focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Auth Type</label>
+                      <select
+                        value={editForm.authType}
+                        onChange={(e) => setEditForm({ ...editForm, authType: e.target.value })}
+                        className="w-full px-3 py-2 text-sm border rounded-lg bg-white focus:ring-2 focus:ring-indigo-500"
+                      >
+                        <option value="API_KEY">API Key (X-Api-Key)</option>
+                        <option value="BEARER">Bearer Token</option>
+                        <option value="OAUTH2">OAuth2 Token</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Status</label>
+                      <select
+                        value={editForm.status}
+                        onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
+                        className="w-full px-3 py-2 text-sm border rounded-lg bg-white focus:ring-2 focus:ring-indigo-500"
+                      >
+                        <option value="ACTIVE">ACTIVE</option>
+                        <option value="INACTIVE">INACTIVE</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Replace API Key / Secret Token
+                    </label>
+                    <input
+                      type="password"
+                      disabled={editForm.clearApiKey}
+                      placeholder={
+                        editingIntegration.hasApiKey
+                          ? `Stored (${editingIntegration.apiKeyMasked || '••••'}) — leave blank to keep`
+                          : 'Enter new API secret'
+                      }
+                      value={editForm.apiKey}
+                      onChange={(e) => setEditForm({ ...editForm, apiKey: e.target.value })}
+                      className="w-full px-3 py-2 text-sm border rounded-lg focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-100"
+                    />
+                  </div>
+
+                  {editingIntegration.hasApiKey && (
+                    <label className="flex items-center gap-2 text-xs text-rose-700 font-medium cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editForm.clearApiKey}
+                        onChange={(e) =>
+                          setEditForm({ ...editForm, clearApiKey: e.target.checked, apiKey: e.target.checked ? '' : editForm.apiKey })
+                        }
+                        className="rounded border-slate-300 text-rose-600 focus:ring-rose-500"
+                      />
+                      Clear stored encrypted API credential
+                    </label>
+                  )}
+                </div>
+
+                <div className="pt-3 border-t flex justify-end gap-2">
+                  <button
+                    onClick={() => setEditingIntegration(null)}
+                    className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={() => updateIntegrationMutation.mutate({ id: editingIntegration.id, payload: editForm })}
+                    disabled={!editForm.name || updateIntegrationMutation.isPending}
+                    className="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm"
+                  >
+                    Update Integration
                   </button>
                 </div>
               </div>

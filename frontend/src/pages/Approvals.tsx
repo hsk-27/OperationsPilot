@@ -41,7 +41,7 @@ export const Approvals: React.FC = () => {
     mutationFn: async ({ taskId, decision, commentText }: { taskId: string; decision: string; commentText: string }) => {
       const res = await api.post<ApiResponse<any>>(`/approvals/${taskId}/decide`, {
         decision,
-        comment: commentText,
+        comments: commentText,
       });
       return res.data;
     },

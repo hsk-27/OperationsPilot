@@ -12,5 +12,5 @@ import java.util.UUID;
 public interface WorkflowNodeExecutionRepository extends JpaRepository<WorkflowNodeExecution, UUID> {
     List<WorkflowNodeExecution> findByWorkflowExecutionIdOrderByCreatedAtAsc(UUID workflowExecutionId);
     Optional<WorkflowNodeExecution> findByIdempotencyKey(String idempotencyKey);
-    Optional<WorkflowNodeExecution> findByWorkflowExecutionIdAndNodeId(UUID workflowExecutionId, String nodeId);
+    List<WorkflowNodeExecution> findByWorkflowExecutionIdAndNodeIdOrderByAttemptNumberAsc(UUID workflowExecutionId, String nodeId);
 }

@@ -17,15 +17,21 @@ import com.operationspilot.organization.entity.Organization;
 import com.operationspilot.organization.entity.OrganizationMembership;
 import com.operationspilot.organization.repository.OrganizationMembershipRepository;
 import com.operationspilot.organization.repository.OrganizationRepository;
+import com.operationspilot.seller.domain.Seller;
+import com.operationspilot.seller.domain.SellerStatus;
+import com.operationspilot.seller.repository.SellerRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.security.SecureRandom;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 
@@ -33,6 +39,7 @@ import java.util.UUID;
 public class AuthService {
 
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final UserRepository userRepository;
     private final OrganizationRepository organizationRepository;
@@ -41,6 +48,8 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider tokenProvider;
     private final AuditService auditService;
+    private SellerRepository sellerRepository;
+    private boolean guestLoginEnabled = true;
 
     public AuthService(
             UserRepository userRepository,
@@ -68,6 +77,16 @@ public class AuthService {
         this.passwordEncoder = passwordEncoder;
         this.tokenProvider = tokenProvider;
         this.auditService = auditService;
+    }
+
+    @Autowired(required = false)
+    public void setSellerRepository(SellerRepository sellerRepository) {
+        this.sellerRepository = sellerRepository;
+    }
+
+    @Value("${operationspilot.demo.guest-login-enabled:true}")
+    public void setGuestLoginEnabled(boolean guestLoginEnabled) {
+        this.guestLoginEnabled = guestLoginEnabled;
     }
 
     @Transactional
@@ -108,7 +127,7 @@ public class AuthService {
             membershipRepository.save(new OrganizationMembership(org.getId(), user.getId(), effectiveRole));
         } else {
             effectiveRole = request.getRole() != null ? request.getRole() : Role.CUSTOMER;
-            if (effectiveRole == Role.ADMIN || effectiveRole == Role.OWNER) {
+            if (effectiveRole != Role.CUSTOMER && effectiveRole != Role.SELLER) {
                 throw new ConflictException("Cannot self-register as an administrator or owner without creating an organization");
             }
             String fullName = request.getFullName() != null && !request.getFullName().isBlank()
@@ -118,9 +137,13 @@ public class AuthService {
             if (fullName.isBlank()) fullName = "Commerce User";
 
             user = userRepository.save(new User(UUID.randomUUID(), normalizedEmail, passwordEncoder.encode(request.getPassword()), fullName, effectiveRole));
-            org = organizationRepository.findAll().stream().findFirst().orElse(null);
-            if (org != null) {
-                membershipRepository.save(new OrganizationMembership(org.getId(), user.getId(), effectiveRole));
+            if (effectiveRole == Role.SELLER && sellerRepository != null) {
+                String baseStoreName = fullName + " Store";
+                String candidateStoreName = baseStoreName;
+                if (sellerRepository.existsByStoreName(candidateStoreName)) {
+                    candidateStoreName = baseStoreName + " " + user.getId().toString().substring(0, 6);
+                }
+                sellerRepository.save(new Seller(UUID.randomUUID(), user, candidateStoreName, normalizedEmail, SellerStatus.ACTIVE));
             }
         }
 
@@ -175,6 +198,9 @@ public class AuthService {
 
     @Transactional
     public AuthResult guestLogin() {
+        if (!guestLoginEnabled) {
+            throw new ApiException("Demo guest login is disabled in this environment", HttpStatus.FORBIDDEN, "GUEST_LOGIN_DISABLED");
+        }
         User user = userRepository.findByEmailIgnoreCase("admin@opspilot.io")
                 .or(() -> userRepository.findByEmailIgnoreCase("guest@opspilot.io"))
                 .orElseGet(() -> {
@@ -186,6 +212,10 @@ public class AuthService {
                     membershipRepository.save(new OrganizationMembership(org.getId(), newUser.getId(), Role.OWNER));
                     return newUser;
                 });
+
+        if (!user.isEnabled()) {
+            throw new UnauthorizedException("Account is deactivated");
+        }
 
         List<OrganizationMembership> memberships = membershipRepository.findByUserId(user.getId());
         OrganizationMembership selectedMembership = memberships.isEmpty()
@@ -202,14 +232,14 @@ public class AuthService {
         return buildAuthResult(user, org, selectedMembership.getRole());
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = UnauthorizedException.class)
     public AuthResult refreshToken(String refreshTokenRaw) {
         if (refreshTokenRaw == null || refreshTokenRaw.isBlank()) {
             throw new UnauthorizedException("Refresh token is required", "MISSING_REFRESH_TOKEN");
         }
 
         String hash = JwtTokenProvider.hashToken(refreshTokenRaw);
-        RefreshTokenSession session = refreshTokenRepository.findByTokenHash(hash)
+        RefreshTokenSession session = refreshTokenRepository.findByTokenHashForUpdate(hash)
                 .orElseThrow(() -> new UnauthorizedException("Invalid or expired refresh token", "INVALID_REFRESH_TOKEN"));
 
         if (session.isRevoked()) {
@@ -231,6 +261,10 @@ public class AuthService {
 
         User user = userRepository.findById(session.getUserId())
                 .orElseThrow(() -> new ResourceNotFoundException("User", session.getUserId()));
+        if (!user.isEnabled()) {
+            refreshTokenRepository.revokeAllByUserId(user.getId(), Instant.now());
+            throw new UnauthorizedException("Account is deactivated");
+        }
 
         List<OrganizationMembership> memberships = membershipRepository.findByUserId(user.getId());
         Organization org = null;
@@ -276,7 +310,9 @@ public class AuthService {
     private AuthResult buildAuthResult(User user, Organization org, Role effectiveRole) {
         UUID orgId = org != null ? org.getId() : null;
         String accessToken = tokenProvider.generateAccessToken(user.getId(), user.getEmail(), orgId, effectiveRole.name());
-        String refreshTokenRaw = UUID.randomUUID() + "-" + UUID.randomUUID();
+        byte[] randomBytes = new byte[32];
+        SECURE_RANDOM.nextBytes(randomBytes);
+        String refreshTokenRaw = Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
 
         String hash = JwtTokenProvider.hashToken(refreshTokenRaw);
         Instant expiresAt = Instant.now().plusMillis(tokenProvider.getRefreshExpirationMs());

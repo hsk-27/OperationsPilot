@@ -18,6 +18,7 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/organizations")
+@PreAuthorize("hasAnyRole('OWNER', 'ADMIN', 'OPERATOR', 'APPROVER', 'VIEWER')")
 @Tag(name = "Organization Management", description = "Tenant organization profile, settings, and member management")
 public class OrganizationController {
 

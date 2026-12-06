@@ -22,7 +22,11 @@ yarn-error.log*
 
 # Storage & Temporary
 storage/
+backend/storage/
 /var/opspilot/storage/
+.env
+.env.local
+.env.*.local
 *.log
 *.zip
 

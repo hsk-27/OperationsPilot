@@ -20,6 +20,7 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/exports")
+@PreAuthorize("hasAnyRole('OWNER', 'ADMIN', 'OPERATOR', 'APPROVER', 'VIEWER')")
 @Tag(name = "Accounting Export", description = "Export approved invoices to CSV, JSON, and ERP systems")
 public class ExportController {
 

@@ -32,7 +32,9 @@ public class WorkflowValidationService {
                 errors.add("Duplicate node ID detected: " + node.getId());
             }
 
-            if (node.getType() == NodeType.START) {
+            if (node.getType() == null) {
+                errors.add("Node type cannot be empty for node: " + node.getId());
+            } else if (node.getType() == NodeType.START) {
                 startNodes.add(node);
             } else if (node.getType() == NodeType.END) {
                 endNodes.add(node);
@@ -52,8 +54,9 @@ public class WorkflowValidationService {
         }
 
         // 4. Validate edges reference existing nodes
+        List<WorkflowEdge> edges = graph.getEdges() != null ? graph.getEdges() : Collections.emptyList();
         Map<String, List<WorkflowEdge>> outgoingMap = new HashMap<>();
-        for (WorkflowEdge edge : graph.getEdges()) {
+        for (WorkflowEdge edge : edges) {
             if (!nodeIds.contains(edge.getSource())) {
                 errors.add("Edge references non-existent source node: " + edge.getSource());
             }
@@ -75,7 +78,12 @@ public class WorkflowValidationService {
             }
         }
 
-        // 6. Reachability from START node
+        // 6. Cycle detection
+        if (detectCycle(nodeIds, outgoingMap)) {
+            errors.add("Workflow graph contains a cycle, which is not permitted.");
+        }
+
+        // 7. Reachability from START node
         if (startNodes.size() == 1) {
             String startId = startNodes.get(0).getId();
             Set<String> reachable = new HashSet<>();
@@ -106,6 +114,33 @@ public class WorkflowValidationService {
 
         boolean valid = errors.isEmpty();
         return new ValidationReport(valid, errors, warnings);
+    }
+
+    private boolean detectCycle(Set<String> nodeIds, Map<String, List<WorkflowEdge>> outgoingMap) {
+        Map<String, Integer> state = new HashMap<>(); // 0 = unvisited, 1 = visiting, 2 = visited
+        for (String nodeId : nodeIds) {
+            if (state.getOrDefault(nodeId, 0) == 0 && dfsHasCycle(nodeId, outgoingMap, state)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean dfsHasCycle(String nodeId, Map<String, List<WorkflowEdge>> outgoingMap, Map<String, Integer> state) {
+        state.put(nodeId, 1);
+        for (WorkflowEdge edge : outgoingMap.getOrDefault(nodeId, Collections.emptyList())) {
+            String target = edge.getTarget();
+            if (target == null) continue;
+            int targetState = state.getOrDefault(target, 0);
+            if (targetState == 1) {
+                return true;
+            }
+            if (targetState == 0 && dfsHasCycle(target, outgoingMap, state)) {
+                return true;
+            }
+        }
+        state.put(nodeId, 2);
+        return false;
     }
 
     public static class ValidationReport {

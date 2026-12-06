@@ -82,8 +82,18 @@ public class ReturnsAndRefundsService {
             throw new BusinessRuleViolationException("Returns can only be requested for DELIVERED orders. Current status: " + order.getStatus());
         }
 
+        if (order.getItems() == null || order.getItems().isEmpty()) {
+            throw new BusinessRuleViolationException("Order has no items eligible for return");
+        }
+
+        boolean hasActiveReturn = returnRepository.findByOrderId(order.getId()).stream()
+                .anyMatch(r -> r.getStatus() == ReturnStatus.REQUESTED || r.getStatus() == ReturnStatus.APPROVED);
+        if (hasActiveReturn) {
+            throw new BusinessRuleViolationException("An active return request already exists for this order");
+        }
+
         // Pick primary seller from items
-        Seller primarySeller = order.getItems().getFirst().getSeller();
+        Seller primarySeller = order.getItems().get(0).getSeller();
 
         ReturnRequest returnReq = new ReturnRequest(
                 UUID.randomUUID(),
@@ -278,7 +288,7 @@ public class ReturnsAndRefundsService {
 
     @Transactional(readOnly = true)
     public List<ReturnResponse> getSellerReturns(User sellerUser) {
-        if (sellerUser.getRole() == Role.ADMIN || sellerUser.getRole() == Role.OWNER) {
+        if (sellerUser.getRole() == Role.ADMIN) {
             return returnRepository.findAll().stream()
                     .map(ReturnResponse::from)
                     .toList();
@@ -294,7 +304,7 @@ public class ReturnsAndRefundsService {
     public List<ReturnResponse> getOrderReturns(UUID orderId, User user) {
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found: " + orderId));
-        boolean isAdmin = user.getRole() == Role.ADMIN || user.getRole() == Role.OWNER;
+        boolean isAdmin = user.getRole() == Role.ADMIN;
         boolean isOwner = order.getCustomer().getId().equals(user.getId());
         if (!isAdmin && !isOwner) {
             throw new UnauthorizedException("You are not authorized to view return requests for this order");
@@ -305,7 +315,7 @@ public class ReturnsAndRefundsService {
     }
 
     private void validateSellerOwnership(Seller seller, User sellerUser) {
-        if (sellerUser.getRole() != Role.ADMIN && sellerUser.getRole() != Role.OWNER
+        if (sellerUser.getRole() != Role.ADMIN
                 && !seller.getUser().getId().equals(sellerUser.getId())) {
             throw new UnauthorizedException("You are not authorized to manage returns for another seller's store");
         }

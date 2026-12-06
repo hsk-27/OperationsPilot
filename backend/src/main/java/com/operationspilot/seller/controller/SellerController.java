@@ -20,7 +20,7 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/seller")
-@PreAuthorize("hasAnyRole('SELLER', 'ADMIN', 'OWNER')")
+@PreAuthorize("hasAnyRole('SELLER', 'ADMIN')")
 @Tag(name = "Seller Profile & Inventory", description = "Seller Account, Inventory, and Order Items")
 public class SellerController {
 

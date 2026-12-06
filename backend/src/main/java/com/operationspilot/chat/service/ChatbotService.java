@@ -236,7 +236,7 @@ public class ChatbotService {
 
         // 5. Persona Specific Routing
         return switch (userRole) {
-            case "ADMIN", "OWNER" -> handleAdminQuery(lower, user);
+            case "ADMIN" -> handleAdminQuery(lower, user);
             case "SELLER" -> handleSellerQuery(lower, user);
             case "CUSTOMER" -> handleCustomerQuery(prompt, lower, user);
             default -> handleGuestQuery(lower);

@@ -1,8 +1,17 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../api/client';
-import { InvoiceDetail, AuditEvent, ApiResponse, ValidationResult, ExportRecord } from '../types';
+import {
+  InvoiceDetail,
+  AuditEvent,
+  ApiResponse,
+  ValidationResult,
+  ExportRecord,
+  Supplier,
+  PurchaseOrder,
+  PagedResponse,
+} from '../types';
 import { useAuth } from '../context/AuthContext';
 import {
   Download,
@@ -28,10 +37,14 @@ export const InvoiceDetailPage: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { hasRole } = useAuth();
+  const canEdit = hasRole(['OWNER', 'ADMIN', 'OPERATOR']);
+
   const [activeTab, setActiveTab] = useState<'details' | 'validation' | 'raw_ai' | 'audit'>('details');
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editFormData, setEditFormData] = useState({
     invoiceNumber: '',
+    supplierId: '',
+    purchaseOrderId: '',
     invoiceDate: '',
     dueDate: '',
     currency: 'USD',
@@ -40,6 +53,8 @@ export const InvoiceDetailPage: React.FC = () => {
     totalAmount: 0,
   });
   const [editError, setEditError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [downloadingDoc, setDownloadingDoc] = useState(false);
 
   const { data: invoice, isLoading, error } = useQuery<InvoiceDetail>({
     queryKey: ['invoice', id],
@@ -48,6 +63,24 @@ export const InvoiceDetailPage: React.FC = () => {
       return res.data.data;
     },
     enabled: !!id,
+  });
+
+  const { data: suppliersData } = useQuery<PagedResponse<Supplier>>({
+    queryKey: ['suppliers-select'],
+    enabled: canEdit && isEditModalOpen,
+    queryFn: async () => {
+      const res = await api.get<ApiResponse<PagedResponse<Supplier>>>('/suppliers?page=0&size=50');
+      return res.data.data;
+    },
+  });
+
+  const { data: purchaseOrdersData } = useQuery<PagedResponse<PurchaseOrder>>({
+    queryKey: ['purchase-orders-select'],
+    enabled: canEdit && isEditModalOpen,
+    queryFn: async () => {
+      const res = await api.get<ApiResponse<PagedResponse<PurchaseOrder>>>('/purchase-orders?page=0&size=50');
+      return res.data.data;
+    },
   });
 
   const { data: auditEvents } = useQuery<AuditEvent[]>({
@@ -65,7 +98,11 @@ export const InvoiceDetailPage: React.FC = () => {
       return res.data.data;
     },
     onSuccess: () => {
+      setActionError(null);
       queryClient.invalidateQueries({ queryKey: ['invoice', id] });
+    },
+    onError: (err: any) => {
+      setActionError(err.response?.data?.detail || err.response?.data?.message || 'Validation failed');
     },
   });
 
@@ -75,14 +112,46 @@ export const InvoiceDetailPage: React.FC = () => {
       return res.data.data;
     },
     onSuccess: () => {
+      setActionError(null);
       queryClient.invalidateQueries({ queryKey: ['invoice', id] });
       queryClient.invalidateQueries({ queryKey: ['invoice-audit', id] });
+    },
+    onError: (err: any) => {
+      setActionError(err.response?.data?.detail || err.response?.data?.message || 'Reprocess failed');
+    },
+  });
+
+  const resolveReviewMutation = useMutation({
+    mutationFn: async () => {
+      const res = await api.post<ApiResponse<InvoiceDetail>>(`/invoices/${id}/resolve-review`);
+      return res.data.data;
+    },
+    onSuccess: () => {
+      setActionError(null);
+      queryClient.invalidateQueries({ queryKey: ['invoice', id] });
+      queryClient.invalidateQueries({ queryKey: ['invoice-audit', id] });
+      queryClient.invalidateQueries({ queryKey: ['approvals-inbox'] });
+      queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+    },
+    onError: (err: any) => {
+      setActionError(err.response?.data?.detail || err.response?.data?.message || 'Failed to resolve manual review');
     },
   });
 
   const updateMutation = useMutation({
     mutationFn: async (payload: typeof editFormData) => {
-      const res = await api.patch<ApiResponse<InvoiceDetail>>(`/invoices/${id}`, payload);
+      const body: Record<string, any> = {
+        invoiceNumber: payload.invoiceNumber,
+        invoiceDate: payload.invoiceDate || null,
+        dueDate: payload.dueDate || null,
+        currency: payload.currency,
+        subtotal: payload.subtotal,
+        taxAmount: payload.taxAmount,
+        totalAmount: payload.totalAmount,
+      };
+      if (payload.supplierId) body.supplierId = payload.supplierId;
+      if (payload.purchaseOrderId) body.purchaseOrderId = payload.purchaseOrderId;
+      const res = await api.patch<ApiResponse<InvoiceDetail>>(`/invoices/${id}`, body);
       return res.data.data;
     },
     onSuccess: () => {
@@ -90,9 +159,10 @@ export const InvoiceDetailPage: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['invoice-audit', id] });
       setIsEditModalOpen(false);
       setEditError(null);
+      setActionError(null);
     },
     onError: (err: any) => {
-      setEditError(err.response?.data?.message || 'Failed to update invoice');
+      setEditError(err.response?.data?.detail || err.response?.data?.message || 'Failed to update invoice');
     },
   });
 
@@ -105,16 +175,44 @@ export const InvoiceDetailPage: React.FC = () => {
       return res.data.data;
     },
     onSuccess: () => {
+      setActionError(null);
       queryClient.invalidateQueries({ queryKey: ['invoice', id] });
       queryClient.invalidateQueries({ queryKey: ['invoice-audit', id] });
       queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
     },
+    onError: (err: any) => {
+      setActionError(err.response?.data?.detail || err.response?.data?.message || 'Export failed');
+    },
   });
+
+  const handleDownloadDocument = async () => {
+    if (!invoice?.id) return;
+    setDownloadingDoc(true);
+    setActionError(null);
+    try {
+      const res = await api.get(`/invoices/${invoice.id}/document`, { responseType: 'blob' });
+      const blob = new Blob([res.data], { type: 'application/pdf' });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = invoice.originalFilename || `invoice-${invoice.invoiceNumber}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err: any) {
+      setActionError(err.response?.data?.message || 'Unable to download original PDF document');
+    } finally {
+      setDownloadingDoc(false);
+    }
+  };
 
   const handleOpenEdit = () => {
     if (!invoice) return;
     setEditFormData({
       invoiceNumber: invoice.invoiceNumber,
+      supplierId: invoice.supplierId || invoice.supplier?.id || '',
+      purchaseOrderId: invoice.purchaseOrderId || '',
       invoiceDate: invoice.invoiceDate || '',
       dueDate: invoice.dueDate || '',
       currency: invoice.currency,
@@ -125,6 +223,30 @@ export const InvoiceDetailPage: React.FC = () => {
     setEditError(null);
     setIsEditModalOpen(true);
   };
+
+  const extractionConfidenceLabel = useMemo(() => {
+    if (!invoice?.extractedData) return 'No Extraction Telemetry';
+    try {
+      const parsed = typeof invoice.extractedData === 'string'
+        ? JSON.parse(invoice.extractedData)
+        : invoice.extractedData;
+      if (typeof parsed?.averageConfidence === 'number') {
+        const pct = parsed.averageConfidence <= 1 ? parsed.averageConfidence * 100 : parsed.averageConfidence;
+        return `${pct.toFixed(1)}% Extraction Confidence`;
+      }
+      if (parsed?.fieldConfidence && typeof parsed.fieldConfidence === 'object') {
+        const vals = Object.values(parsed.fieldConfidence).filter((v): v is number => typeof v === 'number');
+        if (vals.length > 0) {
+          const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+          const pct = avg <= 1 ? avg * 100 : avg;
+          return `${pct.toFixed(1)}% Extraction Confidence`;
+        }
+      }
+    } catch {
+      // ignore parse failure
+    }
+    return 'Confidence Unavailable';
+  }, [invoice?.extractedData]);
 
   const handleEditSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -214,15 +336,15 @@ export const InvoiceDetailPage: React.FC = () => {
 
         <div className="flex items-center gap-2.5">
           {invoice.documentId && (
-            <a
-              href={`/api/v1/invoices/${invoice.id}/document`}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center gap-1.5 px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold transition-all shadow-sm"
+            <button
+              type="button"
+              onClick={handleDownloadDocument}
+              disabled={downloadingDoc}
+              className="flex items-center gap-1.5 px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold transition-all shadow-sm disabled:opacity-50"
             >
               <Download className="w-3.5 h-3.5 text-slate-500" />
-              <span>Original Document</span>
-            </a>
+              <span>{downloadingDoc ? 'Downloading...' : 'Original Document'}</span>
+            </button>
           )}
 
           {hasRole(['OWNER', 'ADMIN', 'OPERATOR']) && (
@@ -258,6 +380,13 @@ export const InvoiceDetailPage: React.FC = () => {
           )}
         </div>
       </div>
+
+      {actionError && (
+        <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-center justify-between">
+          <span>{actionError}</span>
+          <button onClick={() => setActionError(null)} className="font-bold text-rose-500 hover:text-rose-700">✕</button>
+        </div>
+      )}
 
       {/* Main Grid: Left Details & Right Inspector */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -383,7 +512,7 @@ export const InvoiceDetailPage: React.FC = () => {
                             {Number(line.unitPrice).toFixed(2)}
                           </td>
                           <td className="py-3 px-4 text-right font-mono text-slate-700">
-                            {(Number(line.taxRate) * 100).toFixed(0)}%
+                            {Number(line.taxRate || 0).toFixed(2)}%
                           </td>
                           <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
                             {Number(line.lineTotal).toFixed(2)}
@@ -486,7 +615,7 @@ export const InvoiceDetailPage: React.FC = () => {
                   <h3 className="font-bold text-sm text-slate-900">Extracted Raw Output</h3>
                 </div>
                 <span className="text-xs font-mono text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 font-semibold">
-                  100% Extraction Confidence
+                  {extractionConfidenceLabel}
                 </span>
               </div>
               <pre className="p-4 bg-slate-950 text-emerald-400 font-mono text-xs rounded-xl overflow-x-auto max-h-96">
@@ -702,6 +831,17 @@ export const InvoiceDetailPage: React.FC = () => {
             </p>
 
             <div className="space-y-2 pt-1">
+              {canEdit && invoice.processingStatus === 'NEEDS_REVIEW' && (
+                <button
+                  onClick={() => resolveReviewMutation.mutate()}
+                  disabled={resolveReviewMutation.isPending}
+                  className="w-full py-2.5 px-3 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-lg flex items-center justify-center gap-2 shadow-sm transition-all disabled:opacity-50"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>{resolveReviewMutation.isPending ? 'Resuming...' : 'Resolve Manual Review'}</span>
+                </button>
+              )}
+
               {invoice.approvalStatus === 'PENDING' && (
                 <Link
                   to="/approvals"
@@ -784,6 +924,39 @@ export const InvoiceDetailPage: React.FC = () => {
                     <option value="USD">USD</option>
                     <option value="EUR">EUR</option>
                     <option value="GBP">GBP</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Supplier</label>
+                  <select
+                    value={editFormData.supplierId}
+                    onChange={(e) => setEditFormData({ ...editFormData, supplierId: e.target.value })}
+                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="">Unassigned</option>
+                    {suppliersData?.content?.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.supplierCode} - {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Purchase Order</label>
+                  <select
+                    value={editFormData.purchaseOrderId}
+                    onChange={(e) => setEditFormData({ ...editFormData, purchaseOrderId: e.target.value })}
+                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="">None</option>
+                    {purchaseOrdersData?.content?.map((po) => (
+                      <option key={po.id} value={po.id}>
+                        {po.purchaseOrderNumber} ({po.currency} {Number(po.totalAmount).toFixed(2)})
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>

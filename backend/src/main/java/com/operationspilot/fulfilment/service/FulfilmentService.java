@@ -46,8 +46,10 @@ public class FulfilmentService {
 
     @Transactional
     public ShipmentResponse createShipment(CreateShipmentRequest request, User sellerUser) {
-        Seller seller = sellerRepository.findByUserId(sellerUser.getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Seller profile not found for user: " + sellerUser.getId()));
+        Seller directSeller = sellerUser.getRole() == Role.ADMIN
+                ? null
+                : sellerRepository.findByUserId(sellerUser.getId())
+                        .orElseThrow(() -> new ResourceNotFoundException("Seller profile not found for user: " + sellerUser.getId()));
 
         Order order = orderRepository.findById(request.orderId())
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found: " + request.orderId()));
@@ -58,12 +60,21 @@ public class FulfilmentService {
                     "Order cannot be fulfilled in status " + order.getStatus() + ". Must be CONFIRMED or PROCESSING.");
         }
 
-        // Verify seller is part of this order
-        boolean sellerIsParticipant = order.getItems().stream()
-                .anyMatch(item -> item.getSeller().getId().equals(seller.getId()));
+        if (order.getItems() == null || order.getItems().isEmpty()) {
+            throw new BusinessRuleViolationException("Order has no items to fulfill");
+        }
 
-        if (!sellerIsParticipant && sellerUser.getRole() != Role.ADMIN && sellerUser.getRole() != Role.OWNER) {
-            throw new UnauthorizedException("You have no items in this order to fulfill");
+        Seller seller;
+        if (sellerUser.getRole() == Role.ADMIN) {
+            seller = sellerRepository.findByUserId(sellerUser.getId())
+                    .orElseGet(() -> order.getItems().get(0).getSeller());
+        } else {
+            seller = directSeller;
+            boolean sellerIsParticipant = order.getItems().stream()
+                    .anyMatch(item -> item.getSeller().getId().equals(seller.getId()));
+            if (!sellerIsParticipant) {
+                throw new UnauthorizedException("You have no items in this order to fulfill");
+            }
         }
 
         Shipment shipment = new Shipment(
@@ -103,7 +114,7 @@ public class FulfilmentService {
 
         Order order = shipment.getOrder();
 
-        if (user.getRole() != Role.ADMIN && user.getRole() != Role.OWNER
+        if (user.getRole() != Role.ADMIN
                 && !shipment.getSeller().getUser().getId().equals(user.getId())) {
             throw new UnauthorizedException("You are not authorized to confirm delivery for another seller's shipment");
         }
@@ -130,7 +141,7 @@ public class FulfilmentService {
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found: " + orderId));
 
-        boolean isAdmin = user.getRole() == Role.ADMIN || user.getRole() == Role.OWNER;
+        boolean isAdmin = user.getRole() == Role.ADMIN;
         boolean isCustomer = order.getCustomer().getId().equals(user.getId());
         boolean isParticipatingSeller = user.getRole() == Role.SELLER &&
                 sellerRepository.findByUserId(user.getId())
@@ -148,7 +159,7 @@ public class FulfilmentService {
 
     @Transactional(readOnly = true)
     public List<ShipmentResponse> getSellerShipments(User sellerUser) {
-        if (sellerUser.getRole() == Role.ADMIN || sellerUser.getRole() == Role.OWNER) {
+        if (sellerUser.getRole() == Role.ADMIN) {
             return shipmentRepository.findAll().stream()
                     .map(ShipmentResponse::from)
                     .toList();

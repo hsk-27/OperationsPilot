@@ -26,6 +26,8 @@ import java.util.UUID;
 @Service
 public class DocumentStorageService {
 
+    private static final long MAX_FILE_SIZE_BYTES = 10L * 1024 * 1024;
+
     private final DocumentRepository documentRepository;
     private final Path storageDirectory;
 
@@ -47,16 +49,23 @@ public class DocumentStorageService {
 
     @Transactional
     public Document storeDocument(MultipartFile file, UUID uploadedBy) {
-        UUID orgId = TenantContext.getCurrentTenant();
-        if (file.isEmpty()) {
+        UUID orgId = TenantContext.requireCurrentTenant();
+        if (file == null || file.isEmpty()) {
             throw new ApiException("Cannot upload empty file", HttpStatus.BAD_REQUEST, "EMPTY_FILE");
         }
+        if (file.getSize() > MAX_FILE_SIZE_BYTES) {
+            throw new ApiException("File size exceeds maximum 10MB limit", HttpStatus.BAD_REQUEST, "FILE_TOO_LARGE");
+        }
 
-        String originalFilename = file.getOriginalFilename();
-        if (originalFilename == null || !originalFilename.toLowerCase().endsWith(".pdf")) {
+        String rawFilename = file.getOriginalFilename();
+        String sanitizedFilename = rawFilename != null
+                ? Paths.get(rawFilename.replace('\\', '/')).getFileName().toString().trim()
+                : "";
+        if (sanitizedFilename.isBlank() || !sanitizedFilename.toLowerCase().endsWith(".pdf")) {
             throw new ApiException("Only PDF files are supported", HttpStatus.BAD_REQUEST, "INVALID_FILE_TYPE");
         }
 
+        Path targetLocation = null;
         try {
             byte[] fileBytes = file.getBytes();
 
@@ -70,15 +79,20 @@ public class DocumentStorageService {
             // Calculate SHA-256 checksum
             String checksumSha256 = calculateSha256(fileBytes);
 
-            // Generate opaque random storage key
+            // Generate opaque random storage key confined to storageDirectory
             String storageKey = UUID.randomUUID().toString() + ".pdf";
-            Path targetLocation = storageDirectory.resolve(storageKey);
+            targetLocation = storageDirectory.resolve(storageKey).normalize();
+            if (!targetLocation.startsWith(storageDirectory)) {
+                throw new ApiException("Invalid document storage location", HttpStatus.BAD_REQUEST, "INVALID_PATH");
+            }
 
-            Files.copy(file.getInputStream(), targetLocation, StandardCopyOption.REPLACE_EXISTING);
+            try (InputStream is = file.getInputStream()) {
+                Files.copy(is, targetLocation, StandardCopyOption.REPLACE_EXISTING);
+            }
 
             Document document = new Document(
                     orgId,
-                    originalFilename,
+                    sanitizedFilename,
                     storageKey,
                     "application/pdf",
                     file.getSize(),
@@ -89,21 +103,37 @@ public class DocumentStorageService {
             return documentRepository.save(document);
 
         } catch (IOException ex) {
+            cleanupFileQuietly(targetLocation);
             throw new ApiException("Failed to store document: " + ex.getMessage(), HttpStatus.INTERNAL_SERVER_ERROR, "STORAGE_ERROR", ex);
+        } catch (RuntimeException ex) {
+            cleanupFileQuietly(targetLocation);
+            throw ex;
         }
     }
 
     @Transactional(readOnly = true)
     public Path getDocumentPath(UUID documentId) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         Document doc = documentRepository.findByIdAndOrganizationId(documentId, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("Document", documentId));
 
         Path filePath = storageDirectory.resolve(doc.getStorageKey()).normalize();
+        if (!filePath.startsWith(storageDirectory)) {
+            throw new ApiException("Invalid document path", HttpStatus.FORBIDDEN, "INVALID_PATH");
+        }
         if (!Files.exists(filePath)) {
             throw new ResourceNotFoundException("Document file", doc.getStorageKey());
         }
         return filePath;
+    }
+
+    private void cleanupFileQuietly(Path targetLocation) {
+        if (targetLocation != null) {
+            try {
+                Files.deleteIfExists(targetLocation);
+            } catch (IOException ignored) {
+            }
+        }
     }
 
     @Transactional(readOnly = true)

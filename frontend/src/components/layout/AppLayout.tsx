@@ -27,7 +27,9 @@ import {
 } from 'lucide-react';
 
 export const AppLayout: React.FC = () => {
-  const { user, organization, logout } = useAuth();
+  const { user, organization, logout, hasRole } = useAuth();
+  const isApUser = hasRole(['OWNER', 'ADMIN', 'OPERATOR', 'APPROVER', 'VIEWER']);
+  const canViewInventory = hasRole(['OWNER', 'ADMIN', 'OPERATOR', 'SELLER']);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [showNotifications, setShowNotifications] = useState(false);
@@ -109,7 +111,7 @@ export const AppLayout: React.FC = () => {
   const commerceNavItems = [
     { to: '/storefront', label: 'Storefront & Cart', icon: ShoppingBag },
     { to: '/orders', label: 'Orders & Returns', icon: Package },
-    { to: '/inventory', label: 'Warehouse Inventory', icon: Boxes },
+    ...(canViewInventory ? [{ to: '/inventory', label: 'Warehouse Inventory', icon: Boxes }] : []),
     { to: '/assistant', label: 'Sidekick Assistant', icon: Bot },
   ];
 
@@ -169,32 +171,34 @@ export const AppLayout: React.FC = () => {
 
         {/* Nav Links */}
         <nav className="flex-1 px-2.5 py-3 space-y-4 overflow-y-auto">
-          <div>
-            <p className="px-3 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              AP &amp; Procurement
-            </p>
-            <div className="space-y-0.5">
-              {apNavItems.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    className={({ isActive }) =>
-                      `flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
-                        isActive
-                          ? 'bg-emerald-950/70 text-emerald-300 border-l-2 border-emerald-500 font-semibold shadow-xs'
-                          : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/50'
-                      }`
-                    }
-                  >
-                    <Icon className="w-4 h-4 flex-shrink-0" />
-                    <span>{item.label}</span>
-                  </NavLink>
-                );
-              })}
+          {isApUser && (
+            <div>
+              <p className="px-3 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                AP &amp; Procurement
+              </p>
+              <div className="space-y-0.5">
+                {apNavItems.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      className={({ isActive }) =>
+                        `flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+                          isActive
+                            ? 'bg-emerald-950/70 text-emerald-300 border-l-2 border-emerald-500 font-semibold shadow-xs'
+                            : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/50'
+                        }`
+                      }
+                    >
+                      <Icon className="w-4 h-4 flex-shrink-0" />
+                      <span>{item.label}</span>
+                    </NavLink>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
 
           <div>
             <p className="px-3 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">

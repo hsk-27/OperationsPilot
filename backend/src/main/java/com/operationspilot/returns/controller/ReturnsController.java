@@ -28,14 +28,14 @@ public class ReturnsController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('CUSTOMER', 'ADMIN', 'OWNER')")
+    @PreAuthorize("hasAnyRole('CUSTOMER', 'ADMIN')")
     @Operation(summary = "Customer: View all return requests submitted by current customer")
     public ResponseEntity<List<ReturnResponse>> getCustomerReturns(@AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(service.getCustomerReturns(principal.getUser()));
     }
 
     @GetMapping("/seller")
-    @PreAuthorize("hasAnyRole('SELLER', 'ADMIN', 'OWNER')")
+    @PreAuthorize("hasAnyRole('SELLER', 'ADMIN')")
     @Operation(summary = "Seller: View all return requests assigned to seller's store")
     public ResponseEntity<List<ReturnResponse>> getSellerReturns(@AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(service.getSellerReturns(principal.getUser()));
@@ -50,7 +50,7 @@ public class ReturnsController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('CUSTOMER', 'ADMIN', 'OWNER')")
+    @PreAuthorize("hasAnyRole('CUSTOMER', 'ADMIN')")
     @Operation(summary = "Customer: Request return for a delivered order")
     public ResponseEntity<ReturnResponse> requestReturn(
             @Valid @RequestBody CreateReturnRequest request,
@@ -59,7 +59,7 @@ public class ReturnsController {
     }
 
     @PostMapping("/{id}/decision")
-    @PreAuthorize("hasAnyRole('SELLER', 'ADMIN', 'OWNER')")
+    @PreAuthorize("hasAnyRole('SELLER', 'ADMIN')")
     @Operation(summary = "Seller: Approve or reject return request")
     public ResponseEntity<ReturnResponse> decideReturn(
             @PathVariable UUID id,
@@ -69,7 +69,7 @@ public class ReturnsController {
     }
 
     @PostMapping("/{id}/receive")
-    @PreAuthorize("hasAnyRole('SELLER', 'ADMIN', 'OWNER')")
+    @PreAuthorize("hasAnyRole('SELLER', 'ADMIN')")
     @Operation(summary = "Seller: Receive item and execute restock policy (RESTOCK, QUARANTINE, SCRAP)")
     public ResponseEntity<ReturnResponse> receiveReturn(
             @PathVariable UUID id,
@@ -79,12 +79,12 @@ public class ReturnsController {
     }
 
     @PostMapping("/refunds")
-    @PreAuthorize("hasAnyRole('SELLER', 'ADMIN', 'OWNER')")
+    @PreAuthorize("hasAnyRole('SELLER', 'ADMIN')")
     @Operation(summary = "Issue refund (validates remaining refundable balance)")
     public ResponseEntity<RefundResponse> issueRefund(
             @Valid @RequestBody IssueRefundRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
-        boolean isAdmin = principal.getRole() == Role.ADMIN || principal.getRole() == Role.OWNER;
+        boolean isAdmin = principal.getRole() == Role.ADMIN;
         return ResponseEntity.status(HttpStatus.CREATED).body(service.issueRefund(request, principal.getUser(), isAdmin));
     }
 }

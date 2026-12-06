@@ -23,6 +23,7 @@ import com.operationspilot.supplier.repository.SupplierRepository;
 import com.operationspilot.workflow.service.WorkflowEngineService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
@@ -46,6 +47,9 @@ public class DataSeeder implements CommandLineRunner {
     private final ApprovalTaskRepository approvalTaskRepository;
     private final WorkflowEngineService workflowEngineService;
     private final PasswordEncoder passwordEncoder;
+
+    @Value("${operationspilot.demo.seed-enabled:true}")
+    private boolean seedEnabled = true;
 
     public DataSeeder(
             UserRepository userRepository,
@@ -71,6 +75,10 @@ public class DataSeeder implements CommandLineRunner {
     @Override
     @Transactional
     public void run(String... args) {
+        if (!seedEnabled) {
+            log.info("Demo seed disabled (operationspilot.demo.seed-enabled=false). Skipping DataSeeder.");
+            return;
+        }
         if (organizationRepository.count() > 0) {
             log.info("Organizations already seeded. Skipping initial tenant seed.");
             return;

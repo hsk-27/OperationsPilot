@@ -19,7 +19,7 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/seller/products")
-@PreAuthorize("hasAnyRole('SELLER', 'ADMIN', 'OWNER')")
+@PreAuthorize("hasAnyRole('SELLER', 'ADMIN')")
 @Tag(name = "Seller Products", description = "Seller Product Management Endpoints")
 public class SellerProductController {
 
@@ -44,7 +44,7 @@ public class SellerProductController {
             @PathVariable UUID id,
             @Valid @RequestBody UpdateProductRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
-        boolean isAdmin = principal.getRole() == Role.ADMIN || principal.getRole() == Role.OWNER;
+        boolean isAdmin = principal.getRole() == Role.ADMIN;
         return ResponseEntity.ok(catalogService.updateProduct(id, request, principal.getId(), isAdmin));
     }
 
@@ -53,7 +53,7 @@ public class SellerProductController {
     public ResponseEntity<Void> deactivateProduct(
             @PathVariable UUID id,
             @AuthenticationPrincipal UserPrincipal principal) {
-        boolean isAdmin = principal.getRole() == Role.ADMIN || principal.getRole() == Role.OWNER;
+        boolean isAdmin = principal.getRole() == Role.ADMIN;
         catalogService.deactivateProduct(id, principal.getId(), isAdmin);
         return ResponseEntity.noContent().build();
     }
@@ -63,7 +63,7 @@ public class SellerProductController {
     public ResponseEntity<ProductResponse> activateProduct(
             @PathVariable UUID id,
             @AuthenticationPrincipal UserPrincipal principal) {
-        boolean isAdmin = principal.getRole() == Role.ADMIN || principal.getRole() == Role.OWNER;
+        boolean isAdmin = principal.getRole() == Role.ADMIN;
         return ResponseEntity.ok(catalogService.activateProduct(id, principal.getId(), isAdmin));
     }
 }

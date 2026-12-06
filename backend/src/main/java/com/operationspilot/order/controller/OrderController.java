@@ -80,7 +80,7 @@ public class OrderController {
             @PathVariable UUID id,
             @Valid @RequestBody CancelOrderRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
-        boolean isAdmin = principal.getRole() == Role.ADMIN || principal.getRole() == Role.OWNER;
+        boolean isAdmin = principal.getRole() == Role.ADMIN;
         return ResponseEntity.ok(orderService.cancelOrder(id, request, principal.getUser(), isAdmin));
     }
 }

@@ -43,10 +43,7 @@ public class OrganizationService {
 
     @Transactional(readOnly = true)
     public OrganizationDto getCurrentOrganization() {
-        UUID orgId = TenantContext.getCurrentTenant();
-        if (orgId == null) {
-            throw new ApiException("Tenant context not resolved", HttpStatus.FORBIDDEN, "TENANT_NOT_RESOLVED");
-        }
+        UUID orgId = TenantContext.requireCurrentTenant();
         Organization org = organizationRepository.findById(orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("Organization", orgId));
         return OrganizationDto.from(org);
@@ -54,7 +51,7 @@ public class OrganizationService {
 
     @Transactional
     public OrganizationDto updateCurrentOrganization(OrganizationDto update) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         Organization org = organizationRepository.findById(orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("Organization", orgId));
 
@@ -74,7 +71,7 @@ public class OrganizationService {
 
     @Transactional(readOnly = true)
     public List<MembershipDto> getMembers() {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         List<OrganizationMembership> memberships = membershipRepository.findByOrganizationId(orgId);
         List<MembershipDto> dtos = new ArrayList<>();
 
@@ -98,7 +95,10 @@ public class OrganizationService {
 
     @Transactional
     public MembershipDto inviteMember(InviteMemberRequest request) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
+        if (request.getRole() == com.operationspilot.identity.domain.Role.ADMIN) {
+            throw new ApiException("Cannot assign platform ADMIN role via tenant invitation", HttpStatus.FORBIDDEN, "ROLE_ESCALATION_DENIED");
+        }
         String email = request.getEmail().toLowerCase().trim();
 
         User user = userRepository.findByEmailIgnoreCase(email).orElse(null);
@@ -134,7 +134,10 @@ public class OrganizationService {
 
     @Transactional
     public MembershipDto updateMemberRole(UUID membershipId, UpdateRoleRequest request) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
+        if (request.getRole() == com.operationspilot.identity.domain.Role.ADMIN) {
+            throw new ApiException("Cannot assign platform ADMIN role via tenant membership update", HttpStatus.FORBIDDEN, "ROLE_ESCALATION_DENIED");
+        }
         OrganizationMembership membership = membershipRepository.findById(membershipId)
                 .orElseThrow(() -> new ResourceNotFoundException("Membership", membershipId));
 

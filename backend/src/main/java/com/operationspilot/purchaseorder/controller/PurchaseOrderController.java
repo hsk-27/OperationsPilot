@@ -22,6 +22,7 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/purchase-orders")
+@PreAuthorize("hasAnyRole('OWNER', 'ADMIN', 'OPERATOR', 'APPROVER', 'VIEWER')")
 @Tag(name = "Purchase Orders", description = "Purchase order registry, lines, and status tracking")
 public class PurchaseOrderController {
 
@@ -62,7 +63,7 @@ public class PurchaseOrderController {
     }
 
     @PostMapping("/{id}/receive")
-    @PreAuthorize("hasAnyRole('OWNER', 'ADMIN', 'OPERATOR', 'SELLER')")
+    @PreAuthorize("hasAnyRole('OWNER', 'ADMIN', 'OPERATOR')")
     @Operation(summary = "Mark purchase order as received and restock matching warehouse SKUs")
     public ResponseEntity<ApiResponse<PurchaseOrderDto>> receivePurchaseOrder(
             @PathVariable UUID id,

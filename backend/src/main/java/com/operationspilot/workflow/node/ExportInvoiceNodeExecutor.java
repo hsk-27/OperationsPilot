@@ -37,8 +37,12 @@ public class ExportInvoiceNodeExecutor implements WorkflowNodeExecutor {
         String format = configuration != null && configuration.has("format")
                 ? configuration.get("format").asText("CSV")
                 : "CSV";
+        String destination = configuration != null && configuration.has("destination")
+                && !configuration.get("destination").asText("").isBlank()
+                ? configuration.get("destination").asText("ERP_SIMULATOR")
+                : "ERP_SIMULATOR";
 
-        ExportRecord record = exportService.exportInvoice(invoice.getId(), format, "AUTO_PIPELINE");
+        ExportRecord record = exportService.exportInvoice(invoice.getId(), format, destination);
         String snapshot = String.format("{\"exportId\":\"%s\",\"format\":\"%s\",\"status\":\"%s\"}",
                 record.getId(), record.getExportFormat(), record.getStatus());
 

@@ -9,9 +9,11 @@ export const Executions: React.FC = () => {
   const queryClient = useQueryClient();
   const { hasRole } = useAuth();
   const canCancel = hasRole(['OWNER', 'ADMIN']);
+  const canRetryOrReplay = hasRole(['OWNER', 'ADMIN', 'OPERATOR']);
 
   const [page, setPage] = useState(0);
   const [selectedExecutionId, setSelectedExecutionId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const { data: executions, isLoading } = useQuery<PagedResponse<WorkflowExecution>>({
     queryKey: ['executions-list', page],
@@ -36,7 +38,11 @@ export const Executions: React.FC = () => {
       return res.data.data;
     },
     onSuccess: () => {
+      setActionError(null);
       queryClient.invalidateQueries({ queryKey: ['executions-list'] });
+    },
+    onError: (err: any) => {
+      setActionError(err.response?.data?.detail || err.response?.data?.message || 'Failed to cancel execution');
     },
   });
 
@@ -46,8 +52,12 @@ export const Executions: React.FC = () => {
       return res.data.data;
     },
     onSuccess: () => {
+      setActionError(null);
       queryClient.invalidateQueries({ queryKey: ['executions-list'] });
       queryClient.invalidateQueries({ queryKey: ['node-executions'] });
+    },
+    onError: (err: any) => {
+      setActionError(err.response?.data?.detail || err.response?.data?.message || 'Failed to retry execution');
     },
   });
 
@@ -57,10 +67,14 @@ export const Executions: React.FC = () => {
       return res.data.data;
     },
     onSuccess: (newExec) => {
+      setActionError(null);
       queryClient.invalidateQueries({ queryKey: ['executions-list'] });
       if (newExec?.id) {
         setSelectedExecutionId(newExec.id);
       }
+    },
+    onError: (err: any) => {
+      setActionError(err.response?.data?.detail || err.response?.data?.message || 'Failed to replay execution');
     },
   });
 
@@ -90,6 +104,13 @@ export const Executions: React.FC = () => {
           Durable state machine execution history, step audit trail, and runtime snapshots
         </p>
       </div>
+
+      {actionError && (
+        <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-center justify-between">
+          <span>{actionError}</span>
+          <button onClick={() => setActionError(null)} className="font-bold text-rose-500 hover:text-rose-700">✕</button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Executions Table (Left 2 cols) */}
@@ -144,7 +165,7 @@ export const Executions: React.FC = () => {
                         </td>
                         <td className="py-3.5 px-4 text-right">
                           <div className="flex items-center justify-end gap-1.5">
-                            {exec.status === 'FAILED' && (
+                            {canRetryOrReplay && exec.status === 'FAILED' && (
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -159,7 +180,7 @@ export const Executions: React.FC = () => {
                               </button>
                             )}
 
-                            {(exec.status === 'COMPLETED' || exec.status === 'FAILED' || exec.status === 'CANCELLED') && (
+                            {canRetryOrReplay && (exec.status === 'COMPLETED' || exec.status === 'FAILED' || exec.status === 'CANCELLED') && (
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();

@@ -6,6 +6,7 @@ import com.operationspilot.admin.entity.OrganizationSettings;
 import com.operationspilot.admin.repository.IntegrationConfigRepository;
 import com.operationspilot.admin.repository.OrganizationSettingsRepository;
 import com.operationspilot.admin.service.AdminSettingsService;
+import com.operationspilot.admin.service.IntegrationSecretCipher;
 import com.operationspilot.common.tenant.TenantContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -83,7 +84,8 @@ public class AdminSettingsServiceTest {
                 }
         );
 
-        adminSettingsService = new AdminSettingsService(settingsRepo, integrationRepo);
+        IntegrationSecretCipher secretCipher = new IntegrationSecretCipher("test-only-integration-aes256-gcm-key-2026");
+        adminSettingsService = new AdminSettingsService(settingsRepo, integrationRepo, secretCipher);
     }
 
     @AfterEach
@@ -114,23 +116,62 @@ public class AdminSettingsServiceTest {
     @Test
     @DisplayName("Create integration with masked API key, update, and test connectivity")
     public void testIntegrationLifecycle() {
+        CreateIntegrationRequest simReq = new CreateIntegrationRequest();
+        simReq.setName("Local ERP Simulator");
+        simReq.setIntegrationType("ERP_SIMULATOR");
+        IntegrationConfigDto simCreated = adminSettingsService.createIntegration(simReq);
+        Map<String, Object> simTest = adminSettingsService.testIntegration(simCreated.getId());
+        assertEquals("SIMULATED", simTest.get("status"));
+        assertEquals("SIMULATED", simTest.get("result"));
+
         CreateIntegrationRequest createReq = new CreateIntegrationRequest();
         createReq.setName("NetSuite ERP Production");
         createReq.setIntegrationType("ERP_NETSUITE");
-        createReq.setEndpointUrl("https://api.netsuite.com/rest/v1");
+        createReq.setEndpointUrl("http://127.0.0.1:1/unreachable-erp");
         createReq.setApiKey("secret-token-abcdef12345");
 
         IntegrationConfigDto created = adminSettingsService.createIntegration(createReq);
         assertNotNull(created.getId());
         assertEquals("NetSuite ERP Production", created.getName());
         assertEquals("...2345", created.getApiKeyMasked());
+        assertTrue(created.isHasApiKey());
         assertEquals("ACTIVE", created.getStatus());
 
+        IntegrationConfig storedAfterCreate = integrationStore.get(created.getId());
+        assertNotNull(storedAfterCreate.getEncryptedApiKey());
+        assertTrue(storedAfterCreate.getEncryptedApiKey().startsWith("enc:v1:"));
+        assertFalse(storedAfterCreate.getEncryptedApiKey().contains("secret-token-abcdef12345"));
+
+        // Preserving credential when omitted or masked on PATCH
+        UpdateIntegrationRequest omitKeyUpdate = new UpdateIntegrationRequest();
+        omitKeyUpdate.setName("NetSuite ERP Updated");
+        omitKeyUpdate.setApiKey("...2345");
+        IntegrationConfigDto updatedPreserved = adminSettingsService.updateIntegration(created.getId(), omitKeyUpdate);
+        assertEquals("NetSuite ERP Updated", updatedPreserved.getName());
+        assertTrue(updatedPreserved.isHasApiKey());
+        assertEquals("...2345", updatedPreserved.getApiKeyMasked());
+        assertEquals(storedAfterCreate.getEncryptedApiKey(), integrationStore.get(created.getId()).getEncryptedApiKey());
+
+        // Replacing credential writes new ciphertext + mask
+        UpdateIntegrationRequest rotateKeyUpdate = new UpdateIntegrationRequest();
+        rotateKeyUpdate.setApiKey("rotated-token-xyz9876");
+        IntegrationConfigDto updatedRotated = adminSettingsService.updateIntegration(created.getId(), rotateKeyUpdate);
+        assertTrue(updatedRotated.isHasApiKey());
+        assertEquals("...9876", updatedRotated.getApiKeyMasked());
+
+        // Clearing credential wipes encrypted ciphertext and masked preview
+        UpdateIntegrationRequest clearKeyUpdate = new UpdateIntegrationRequest();
+        clearKeyUpdate.setClearApiKey(true);
+        IntegrationConfigDto updatedCleared = adminSettingsService.updateIntegration(created.getId(), clearKeyUpdate);
+        assertFalse(updatedCleared.isHasApiKey());
+        assertNull(updatedCleared.getApiKeyMasked());
+        assertNull(integrationStore.get(created.getId()).getEncryptedApiKey());
+
         List<IntegrationConfigDto> list = adminSettingsService.getIntegrations();
-        assertEquals(1, list.size());
+        assertEquals(2, list.size());
 
         Map<String, Object> testResult = adminSettingsService.testIntegration(created.getId());
-        assertEquals("CONNECTED", testResult.get("status"));
-        assertEquals("SUCCESS", testResult.get("result"));
+        assertEquals("UNREACHABLE", testResult.get("status"));
+        assertEquals("FAILED", testResult.get("result"));
     }
 }

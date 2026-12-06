@@ -28,8 +28,8 @@ public class MockPaymentProvider implements PaymentProvider {
     private volatile boolean simulateTimeout = false;
     private volatile boolean simulateFailure = false;
 
-    public MockPaymentProvider(@Value("${operationspilot.payment.webhook-secret:whsec_test_mock_secret_key_12345}") String webhookSecret) {
-        this.webhookSecret = webhookSecret;
+    public MockPaymentProvider(@Value("${operationspilot.payment.webhook-secret:}") String webhookSecret) {
+        this.webhookSecret = webhookSecret != null ? webhookSecret : "";
     }
 
     @Override
@@ -114,6 +114,9 @@ public class MockPaymentProvider implements PaymentProvider {
 
     @Override
     public String generateSignature(String payload) {
+        if (webhookSecret == null || webhookSecret.isBlank()) {
+            throw new IllegalStateException("PAYMENT_WEBHOOK_SECRET must be configured for webhook signing/verification");
+        }
         try {
             Mac hmac = Mac.getInstance("HmacSHA256");
             SecretKeySpec secretKey = new SecretKeySpec(webhookSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");

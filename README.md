@@ -9,7 +9,8 @@ Enterprise Commerce, Warehouse Inventory & Accounts Payable Automation Platform 
 ### 1. Multi-Vendor Commerce, Orders & Warehouse Inventory
 - **Catalog & Categories:** Searchable product catalog with category filtering, price-range queries, seller store ownership controls, and SKU-level stock visibility.
 - **Cart & Idempotent Checkout:** Persistent shopping carts, atomic pessimistic-locked inventory reservations (`ORDER BY sku ASC` lock acquisition to prevent deadlocks), reservation expiry recovery, and `Idempotency-Key` checkout protection.
-- **Payment Orchestration & Reconciliation:** Signature-verified webhook ingestion (`HMAC-SHA256`), transactional outbox publishing, and scheduled stale-payment reconciliation.
+- **Payment Orchestration & Reconciliation:** Pessimistically locked single-payment checkout confirmation, signature-verified `POST /api/v1/payments/webhooks` (`payment.succeeded` / `payment.failed`) with HMAC-SHA256 validation, transactional outbox publishing, and scheduled stale-payment reconciliation.
+- **Production Safety & Local Simulation Boundaries:** Production (`prod`) startup fails fast at initialization via `ProdSecurityValidator` if default or placeholder `DB_PASSWORD`, `JWT_SECRET`, `PAYMENT_WEBHOOK_SECRET`, or `INTEGRATION_ENCRYPTION_KEY` values remain configured, and disables demo seeding (`DEMO_SEED_ENABLED=false`) and guest login (`GUEST_LOGIN_ENABLED=false`). Development defaults are isolated to the `local` profile. External ERP integration credentials are encrypted at rest with AES-256-GCM (`IntegrationSecretCipher`), browser access tokens live strictly in memory paired with `HttpOnly; SameSite=Strict` refresh cookies and single-flight CSRF-checked rotation, and `ERP_SIMULATOR` / `MockAiProvider` are explicitly marked as simulated in local/test configurations.
 - **Fulfilment & Returns Lifecycle:** Carrier shipment dispatch, delivery confirmation, customer return requests, seller inspection/restock policy decisions (`RESTOCK`, `QUARANTINE`, `SCRAP`), and balance-checked refunds.
 - **Inventory Audit Ledger:** Real-time on-hand/reserved/available stock tracking, low-stock threshold alerts, manual stock adjustments, and SKU movement audit logs.
 - **Sidekick Operations Assistant:** Conversational assistant routing persona-aware queries (`CUSTOMER`, `SELLER`, `ADMIN`, `OWNER`, guest) to live catalog, stock, and order telemetry.
@@ -27,7 +28,7 @@ Enterprise Commerce, Warehouse Inventory & Accounts Payable Automation Platform 
 
 | Layer | Technology / Modules |
 | :--- | :--- |
-| **Backend (`backend/`)** | Java 21, Spring Boot 3.3.5, Spring Data JPA, Hibernate 6 (`ddl-auto: validate`), Flyway (`V1`–`V3`), Spring Security JWT + RBAC (`OWNER`, `ADMIN`, `OPERATOR`, `APPROVER`, `VIEWER`, `SELLER`, `CUSTOMER`), Resilience4j, Bucket4j rate limiting, Micrometer + Prometheus |
+| **Backend (`backend/`)** | Java 21, Spring Boot 3.3.5, Spring Data JPA, Hibernate 6 (`ddl-auto: validate`), Flyway (`V1`–`V4`), Spring Security JWT + RBAC (`OWNER`, `ADMIN`, `OPERATOR`, `APPROVER`, `VIEWER`, `SELLER`, `CUSTOMER`), AES-256-GCM integration secret encryption, rate limiting (`RateLimitingFilter`), Micrometer + Prometheus |
 | **Unified Core Packages (`com.operationspilot.*`)** | `identity`, `organization`, `outbox`, `audit`, `notification`, `common` |
 | **Commerce Packages** | `catalog`, `cart`, `inventory`, `order`, `payment`, `fulfilment`, `returns`, `seller`, `reporting`, `chat` |
 | **AP & Procurement Packages** | `supplier`, `purchaseorder`, `document`, `ai`, `invoice`, `validation`, `workflow`, `approval`, `export`, `analytics`, `admin` |
@@ -61,9 +62,10 @@ Interactive API documentation is available at `http://localhost:8080/swagger-ui.
 ### Option B: Docker Compose (PostgreSQL 16 + Backend + Nginx Frontend)
 ```bash
 cp .env.example .env
+# Populate DB_PASSWORD, JWT_SECRET, INTEGRATION_ENCRYPTION_KEY, and PAYMENT_WEBHOOK_SECRET in .env
 docker compose up --build
 ```
-The Nginx frontend is served on `http://localhost:80` and proxies `/api/` traffic to `http://backend:8080/api/`.
+The Nginx frontend is served on `http://localhost:80` and proxies `/api/` traffic to `http://backend:8080/api/`. Note: Initial repository commit `5f74625` included sample development templates/seed SQL; always generate unique non-default secrets before deploying externally.
 
 ---
 

@@ -28,7 +28,7 @@ public class FulfilmentController {
     }
 
     @PostMapping("/shipments")
-    @PreAuthorize("hasAnyRole('SELLER', 'ADMIN', 'OWNER')")
+    @PreAuthorize("hasAnyRole('SELLER', 'ADMIN')")
     @Operation(summary = "Seller: Dispatch shipment and provide tracking number for confirmed order")
     public ResponseEntity<ShipmentResponse> createShipment(
             @Valid @RequestBody CreateShipmentRequest request,
@@ -38,7 +38,7 @@ public class FulfilmentController {
     }
 
     @PostMapping("/shipments/{id}/delivered")
-    @PreAuthorize("hasAnyRole('SELLER', 'ADMIN', 'OWNER')")
+    @PreAuthorize("hasAnyRole('SELLER', 'ADMIN')")
     @Operation(summary = "Confirm package delivery by carrier")
     public ResponseEntity<ShipmentResponse> confirmDelivery(
             @PathVariable UUID id,
@@ -55,7 +55,7 @@ public class FulfilmentController {
     }
 
     @GetMapping("/seller")
-    @PreAuthorize("hasAnyRole('SELLER', 'ADMIN', 'OWNER')")
+    @PreAuthorize("hasAnyRole('SELLER', 'ADMIN')")
     @Operation(summary = "Seller: Get all shipments dispatched by current seller")
     public ResponseEntity<List<ShipmentResponse>> getSellerShipments(@AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(fulfilmentService.getSellerShipments(principal.getUser()));

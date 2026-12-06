@@ -48,7 +48,7 @@ public class InvoiceExportService {
 
     @Transactional
     public ExportRecord exportInvoice(UUID invoiceId, String format, String destination) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         Invoice invoice = invoiceRepository.findByIdAndOrganizationId(invoiceId, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("Invoice", invoiceId));
 
@@ -66,23 +66,27 @@ public class InvoiceExportService {
 
         String idempotencyKey = String.format("EXP-%s-%s", invoice.getId(), formatKey);
         var existingOpt = exportRecordRepository.findByIdempotencyKey(idempotencyKey);
-        if (existingOpt.isPresent()) {
+        if (existingOpt.isPresent() && "COMPLETED".equalsIgnoreCase(existingOpt.get().getStatus())) {
             return existingOpt.get(); // Idempotent return
         }
 
         List<InvoiceLine> lines = invoiceLineRepository.findByInvoiceId(invoice.getId());
 
-        ExportRecord record = new ExportRecord(
+        ExportRecord record = existingOpt.orElseGet(() -> new ExportRecord(
                 orgId,
                 invoice.getId(),
                 formatKey,
-                destination != null ? destination : "LOCAL_EXPORT",
+                destination != null ? destination : "ERP_SIMULATOR",
                 idempotencyKey
-        );
+        ));
+        if (destination != null && !destination.isBlank()) {
+            record.setDestination(destination);
+        }
 
         AccountingExportProvider.ExportResult result = provider.exportInvoice(invoice, lines, destination);
         if (result.isSuccess()) {
             record.setStatus("COMPLETED");
+            record.setErrorMessage(null);
             record.setPayloadSummary(result.getPayloadSummary());
             record.setExportedAt(Instant.now());
 

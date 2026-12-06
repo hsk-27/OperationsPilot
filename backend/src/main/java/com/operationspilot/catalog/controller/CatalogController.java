@@ -61,14 +61,14 @@ public class CatalogController {
     }
 
     @PostMapping("/admin/categories")
-    @PreAuthorize("hasAnyRole('ADMIN', 'OWNER')")
+    @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Admin endpoint: Create new category")
     public ResponseEntity<CategoryResponse> createCategory(@Valid @RequestBody CategoryRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(catalogService.createCategory(request));
     }
 
     @PutMapping("/admin/categories/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'OWNER')")
+    @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Admin endpoint: Update category details")
     public ResponseEntity<CategoryResponse> updateCategory(
             @PathVariable UUID id,
@@ -77,7 +77,7 @@ public class CatalogController {
     }
 
     @DeleteMapping("/admin/categories/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'OWNER')")
+    @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Admin endpoint: Deactivate category")
     public ResponseEntity<Void> deactivateCategory(@PathVariable UUID id) {
         catalogService.deactivateCategory(id);

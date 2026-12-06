@@ -25,7 +25,17 @@ operationspilot:
     ttl-minutes: 15
   payment:
     webhook-secret: whsec_test_mock_secret_key_12345
+  security:
+    integration-encryption-key: test-only-integration-aes256-gcm-key-2026
+  demo:
+    seed-enabled: true
+    guest-login-enabled: true
   ai:
     provider: mock
   storage:
     document-path: ./target/test-storage/documents
+
+management:
+  endpoint:
+    health:
+      show-details: always

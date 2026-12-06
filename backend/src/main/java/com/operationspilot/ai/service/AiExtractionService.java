@@ -4,6 +4,7 @@ import com.operationspilot.ai.entity.AiInvocation;
 import com.operationspilot.ai.gemini.GeminiAiProvider;
 import com.operationspilot.ai.mock.MockAiProvider;
 import com.operationspilot.ai.provider.AiProvider;
+import com.operationspilot.ai.provider.AiProviderMetadata;
 import com.operationspilot.ai.provider.InvoiceExtractionRequest;
 import com.operationspilot.ai.provider.InvoiceExtractionResult;
 import com.operationspilot.ai.repository.AiInvocationRepository;
@@ -37,10 +38,14 @@ public class AiExtractionService {
     }
 
     public AiProvider resolveProvider() {
-        if ("gemini".equalsIgnoreCase(configuredProvider) && geminiAiProvider.isConfigured()) {
+        if ("gemini".equalsIgnoreCase(configuredProvider)) {
             return geminiAiProvider;
         }
         return mockAiProvider;
+    }
+
+    public AiProviderMetadata getActiveProviderMetadata() {
+        return resolveProvider().getMetadata();
     }
 
     @Transactional

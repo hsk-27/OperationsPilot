@@ -5,7 +5,7 @@ OperationsPilot validates business logic, database schema parity, concurrency sa
 ---
 
 ## 1. Backend Verification (`backend/`)
-- **Profile:** `test` (H2 PostgreSQL compatibility mode with Flyway `V1`–`V3` migrations enabled and Hibernate `ddl-auto: validate`).
+- **Profile:** `test` (H2 PostgreSQL compatibility mode with Flyway `V1`–`V4` migrations enabled and Hibernate `ddl-auto: validate`).
 - **Execution Command:**
   ```bash
   cd backend
@@ -14,9 +14,9 @@ OperationsPilot validates business logic, database schema parity, concurrency sa
 - **Coverage Scope:**
   - **Concurrency & Locking:** `ConcurrentCheckoutIntegrationTest`, `HighConcurrencyLoadTest` (verifying pessimistic sorted SKU locking prevents overselling and deadlocks under multi-threaded checkout contention).
   - **Full Spring Boot Integration:** `FullCommerceIntegrationTest` (Actuator health, seeded auth login, catalog query, cart lifecycle, idempotent checkout & replay, Sidekick chat).
-  - **End-to-End Business Pipelines:** `EndToEndCommerceWorkflowTest` (cart -> checkout -> payment -> shipment -> return -> restock -> refund) and `EndToEndOperationalPipelineTest` (invoice upload -> AI extraction -> validation -> PO matching -> DAG workflow execution -> human approval -> export & audit trail).
+  - **End-to-End Business Pipelines:** `EndToEndCommerceWorkflowTest` (cart -> checkout -> payment -> shipment -> return -> restock -> refund), `EndToEndOperationalPipelineTest` (invoice upload -> AI extraction -> validation -> PO matching -> DAG workflow execution -> human approval -> export & audit trail), and `OperationsPilotEndToEndScenariosTest` (full-stack Spring Boot `@SpringBootTest` + `MockMvc` across Scenarios A–H covering AP happy-path, manual review resume, rejection export block, retry attempt history, commerce returns, PO SKU validation, multi-tenant & platform-admin isolation, RBAC, and `ProdSecurityValidator`).
   - **Shared Procurement & Warehouse Receipt:** `PurchaseOrderServiceTest` verifies PO creation tax/total calculations, duplicate PO protection, status updates, and `receivePurchaseOrder` warehouse SKU restock integration.
-  - **Security & Auth:** `AuthServiceTest`, `SecurityAccessControlIntegrationTest`, `GlobalExceptionHandlerTest` (BOLA ownership enforcement, refresh token replay revocation, RFC 7807 `ProblemDetail` mapping).
+  - **Security, Auth, CSRF & Secret Encryption:** `AuthServiceTest`, `SecurityHardeningTest`, `SecurityAccessControlIntegrationTest`, `SecurityHardeningIntegrationTest`, `IntegrationSecretCipherTest`, `AdminSettingsServiceTest`, `GlobalExceptionHandlerTest` (BOLA ownership enforcement, JWT issuer/key validation, pessimistic refresh rotation & replay revocation, CSRF header/origin checks on cookie endpoints, AES-256-GCM integration secret lifecycle, rate limiting across auth/refresh/probe endpoints, and `ProdSecurityValidator`).
 
 ---
 

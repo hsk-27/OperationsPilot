@@ -36,7 +36,7 @@ spring:
 
 operationspilot:
   jwt:
-    secret: ${JWT_SECRET:404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970}
+    secret: ${JWT_SECRET:}
     access-token-expiration-ms: ${JWT_ACCESS_EXPIRATION:900000}
     refresh-token-expiration-ms: ${JWT_REFRESH_EXPIRATION:604800000}
   cors:
@@ -56,7 +56,16 @@ operationspilot:
     batch-size: ${OUTBOX_BATCH_SIZE:50}
     worker-cron: ${OUTBOX_WORKER_CRON:*/10 * * * * *}
   payment:
-    webhook-secret: ${PAYMENT_WEBHOOK_SECRET:whsec_test_mock_secret_key_12345}
+    webhook-secret: ${PAYMENT_WEBHOOK_SECRET:}
+  cookie:
+    secure: ${COOKIE_SECURE:false}
+    same-site: ${COOKIE_SAME_SITE:Strict}
+  security:
+    trust-proxy-headers: ${TRUST_PROXY_HEADERS:false}
+    integration-encryption-key: ${INTEGRATION_ENCRYPTION_KEY:}
+  demo:
+    seed-enabled: ${DEMO_SEED_ENABLED:false}
+    guest-login-enabled: ${GUEST_LOGIN_ENABLED:false}
 
 management:
   endpoints:
@@ -65,7 +74,7 @@ management:
         include: health,info,metrics,prometheus
   endpoint:
     health:
-      show-details: always
+      show-details: when_authorized
   metrics:
     export:
       prometheus:
@@ -83,9 +92,31 @@ springdoc:
 spring:
   config:
     activate:
+      on-profile: local
+
+operationspilot:
+  jwt:
+    secret: ${JWT_SECRET:404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970}
+  payment:
+    webhook-secret: ${PAYMENT_WEBHOOK_SECRET:whsec_test_mock_secret_key_12345}
+  security:
+    integration-encryption-key: ${INTEGRATION_ENCRYPTION_KEY:local-dev-only-aes256-integration-secret-key-2026}
+  demo:
+    seed-enabled: ${DEMO_SEED_ENABLED:true}
+    guest-login-enabled: ${GUEST_LOGIN_ENABLED:true}
+
+management:
+  endpoint:
+    health:
+      show-details: always
+
+---
+spring:
+  config:
+    activate:
       on-profile: postgres
   datasource:
     url: ${DB_URL:jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:operationspilot}}
     driver-class-name: org.postgresql.Driver
     username: ${DB_USERNAME:operationspilot}
-    password: ${DB_PASSWORD:operationspilot_secret}
+    password: ${DB_PASSWORD:}

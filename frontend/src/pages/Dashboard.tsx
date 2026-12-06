@@ -23,10 +23,14 @@ import {
 
 export const Dashboard: React.FC = () => {
   const { hasRole } = useAuth();
-  const isAdminOrOwner = hasRole(['OWNER', 'ADMIN']);
+  const isApUser = hasRole(['OWNER', 'ADMIN', 'OPERATOR', 'APPROVER', 'VIEWER']);
+  const canProcessInvoices = hasRole(['OWNER', 'ADMIN', 'OPERATOR']);
+  const canViewInventory = hasRole(['OWNER', 'ADMIN', 'OPERATOR', 'SELLER']);
+  const isPlatformAdmin = hasRole(['ADMIN']);
 
   const { data: analytics, isLoading: analyticsLoading } = useQuery<OverviewAnalytics>({
     queryKey: ['analytics-overview'],
+    enabled: isApUser,
     queryFn: async () => {
       const res = await api.get<ApiResponse<OverviewAnalytics>>('/analytics/overview');
       return res.data.data;
@@ -35,7 +39,7 @@ export const Dashboard: React.FC = () => {
 
   const { data: commerceMetrics } = useQuery<OperationalMetrics>({
     queryKey: ['commerce-metrics'],
-    enabled: isAdminOrOwner,
+    enabled: isPlatformAdmin,
     queryFn: async () => {
       const res = await api.get<OperationalMetrics>('/admin/reports/metrics');
       return res.data;
@@ -44,6 +48,7 @@ export const Dashboard: React.FC = () => {
 
   const { data: recentInvoices, isLoading: invoicesLoading } = useQuery<PagedResponse<Invoice>>({
     queryKey: ['recent-invoices'],
+    enabled: isApUser,
     queryFn: async () => {
       const res = await api.get<ApiResponse<PagedResponse<Invoice>>>('/invoices?page=0&size=6');
       return res.data.data;
@@ -85,24 +90,37 @@ export const Dashboard: React.FC = () => {
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <Link
-            to="/invoices"
-            className="flex items-center gap-2 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-xs font-bold rounded-lg shadow-sm transition-colors cursor-pointer"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>Process Invoice</span>
-          </Link>
-          <Link
-            to="/approvals"
-            className="flex items-center gap-2 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-lg border border-slate-700 transition-colors"
-          >
-            <CheckSquare className="w-3.5 h-3.5 text-amber-400" />
-            <span>Approvals Queue ({analytics?.pendingApprovals ?? 0})</span>
-          </Link>
+          {canProcessInvoices && (
+            <Link
+              to="/invoices"
+              className="flex items-center gap-2 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-xs font-bold rounded-lg shadow-sm transition-colors cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Process Invoice</span>
+            </Link>
+          )}
+          {isApUser ? (
+            <Link
+              to="/approvals"
+              className="flex items-center gap-2 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-lg border border-slate-700 transition-colors"
+            >
+              <CheckSquare className="w-3.5 h-3.5 text-amber-400" />
+              <span>Approvals Queue ({analytics?.pendingApprovals ?? 0})</span>
+            </Link>
+          ) : (
+            <Link
+              to="/storefront"
+              className="flex items-center gap-2 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors"
+            >
+              <ShoppingBag className="w-3.5 h-3.5" />
+              <span>Open Storefront</span>
+            </Link>
+          )}
         </div>
       </div>
 
       {/* KPI Cards Grid */}
+      {isApUser && (
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
           <div className="flex items-center justify-between">
@@ -164,6 +182,7 @@ export const Dashboard: React.FC = () => {
           </div>
         </div>
       </div>
+      )}
 
       {/* Commerce & Warehouse Snapshot */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -187,25 +206,27 @@ export const Dashboard: React.FC = () => {
           <ArrowRight className="w-4 h-4 text-slate-400" />
         </Link>
 
-        <Link
-          to="/inventory"
-          className="bg-white p-4 rounded-xl border border-slate-200 hover:border-emerald-300 shadow-sm flex items-center justify-between transition-colors"
-        >
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center">
-              <Boxes className="w-4 h-4" />
+        {canViewInventory && (
+          <Link
+            to="/inventory"
+            className="bg-white p-4 rounded-xl border border-slate-200 hover:border-emerald-300 shadow-sm flex items-center justify-between transition-colors"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center">
+                <Boxes className="w-4 h-4" />
+              </div>
+              <div>
+                <p className="text-xs font-bold text-slate-900">Warehouse Inventory</p>
+                <p className="text-[11px] text-slate-500">
+                  {commerceMetrics
+                    ? `${commerceMetrics.lowStockItemCount} low-stock SKU alerts`
+                    : 'SKU levels, movements & PO receipt'}
+                </p>
+              </div>
             </div>
-            <div>
-              <p className="text-xs font-bold text-slate-900">Warehouse Inventory</p>
-              <p className="text-[11px] text-slate-500">
-                {commerceMetrics
-                  ? `${commerceMetrics.lowStockItemCount} low-stock SKU alerts`
-                  : 'SKU levels, movements & PO receipt'}
-              </p>
-            </div>
-          </div>
-          <ArrowRight className="w-4 h-4 text-slate-400" />
-        </Link>
+            <ArrowRight className="w-4 h-4 text-slate-400" />
+          </Link>
+        )}
 
         <Link
           to="/assistant"
@@ -225,6 +246,7 @@ export const Dashboard: React.FC = () => {
       </div>
 
       {/* Operational Highlights & AI Metrics */}
+      {isApUser && (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 shadow-sm p-6">
           <div className="flex items-center justify-between mb-4">
@@ -325,7 +347,7 @@ export const Dashboard: React.FC = () => {
                 <span className="text-xs text-slate-700 font-medium">Avg Extraction Latency</span>
               </div>
               <span className="text-xs font-bold text-slate-900 font-mono">
-                {analytics?.avgAiLatencyMs ?? 85} ms
+                {analytics?.avgAiLatencyMs ?? 0} ms
               </span>
             </div>
 
@@ -335,7 +357,7 @@ export const Dashboard: React.FC = () => {
                 <span className="text-xs text-slate-700 font-medium">Pipeline Reliability Rate</span>
               </div>
               <span className="text-xs font-bold text-emerald-700 font-mono">
-                {(analytics?.workflowSuccessRate ?? 98.4).toFixed(1)}%
+                {(analytics?.workflowSuccessRate ?? 0).toFixed(1)}%
               </span>
             </div>
 
@@ -345,17 +367,17 @@ export const Dashboard: React.FC = () => {
                 <span className="text-xs text-slate-700 font-medium">Deterministic Rule Checks</span>
               </div>
               <span className="text-xs font-bold text-emerald-700 font-mono">
-                100% Enforced
+                Enforced
               </span>
             </div>
 
             <div className="p-3.5 bg-slate-50 rounded-lg border border-slate-200 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <FileText className="w-4 h-4 text-slate-600" />
-                <span className="text-xs text-slate-700 font-medium">Per-Invoice Compute Cost</span>
+                <span className="text-xs text-slate-700 font-medium">Cumulative AI Cost</span>
               </div>
               <span className="text-xs font-bold text-slate-900 font-mono">
-                ${(analytics?.estimatedAiCost ?? 0.04).toFixed(3)}
+                ${Number(analytics?.estimatedAiCost ?? 0).toFixed(4)}
               </span>
             </div>
           </div>
@@ -371,6 +393,7 @@ export const Dashboard: React.FC = () => {
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 };

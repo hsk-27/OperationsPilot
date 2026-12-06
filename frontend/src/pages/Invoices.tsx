@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import api from '../api/client';
-import { Invoice, PagedResponse, ApiResponse, ProcessingStatus } from '../types';
+import { Invoice, PagedResponse, ApiResponse, ProcessingStatus, PurchaseOrder } from '../types';
+import { useAuth } from '../context/AuthContext';
 import {
   FileText,
   Upload,
@@ -20,12 +21,17 @@ import {
 
 export const Invoices: React.FC = () => {
   const queryClient = useQueryClient();
+  const { hasRole } = useAuth();
+  const canUploadOrProcess = hasRole(['OWNER', 'ADMIN', 'OPERATOR']);
+
   const [page, setPage] = useState(0);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedPoId, setSelectedPoId] = useState<string>('');
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const { data, isLoading } = useQuery<PagedResponse<Invoice>>({
     queryKey: ['invoices', page, statusFilter],
@@ -39,10 +45,22 @@ export const Invoices: React.FC = () => {
     },
   });
 
+  const { data: purchaseOrdersData } = useQuery<PagedResponse<PurchaseOrder>>({
+    queryKey: ['purchase-orders-upload-select'],
+    enabled: canUploadOrProcess && isUploadOpen,
+    queryFn: async () => {
+      const res = await api.get<ApiResponse<PagedResponse<PurchaseOrder>>>('/purchase-orders?page=0&size=50');
+      return res.data.data;
+    },
+  });
+
   const uploadMutation = useMutation({
-    mutationFn: async (file: File) => {
+    mutationFn: async ({ file, purchaseOrderId }: { file: File; purchaseOrderId?: string }) => {
       const formData = new FormData();
       formData.append('file', file);
+      if (purchaseOrderId) {
+        formData.append('purchaseOrderId', purchaseOrderId);
+      }
       const res = await api.post<ApiResponse<Invoice>>('/invoices/upload', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
@@ -53,27 +71,35 @@ export const Invoices: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
       setIsUploadOpen(false);
       setSelectedFile(null);
+      setSelectedPoId('');
       setUploadError(null);
     },
     onError: (err: any) => {
-      setUploadError(err.response?.data?.message || 'Failed to upload document');
+      setUploadError(err.response?.data?.detail || err.response?.data?.message || 'Failed to upload document');
     },
   });
 
   const triggerWorkflowMutation = useMutation({
     mutationFn: async (invoiceId: string) => {
-      const res = await api.post<ApiResponse<any>>(`/invoices/${invoiceId}/process`);
+      const res = await api.post<ApiResponse<any>>(`/invoices/${invoiceId}/reprocess`);
       return res.data;
     },
     onSuccess: () => {
+      setActionError(null);
       queryClient.invalidateQueries({ queryKey: ['invoices'] });
+    },
+    onError: (err: any) => {
+      setActionError(err.response?.data?.detail || err.response?.data?.message || 'Failed to reprocess invoice');
     },
   });
 
   const handleUploadSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedFile) return;
-    uploadMutation.mutate(selectedFile);
+    uploadMutation.mutate({
+      file: selectedFile,
+      purchaseOrderId: selectedPoId || undefined,
+    });
   };
 
   const getStatusBadge = (status: ProcessingStatus) => {
@@ -125,14 +151,23 @@ export const Invoices: React.FC = () => {
           <h2 className="text-xl font-bold text-slate-900 tracking-tight">Supplier Invoices</h2>
           <p className="text-xs text-slate-500">Manage intake, multi-tier validation, and approval status</p>
         </div>
-        <button
-          onClick={() => setIsUploadOpen(true)}
-          className="flex items-center gap-2 px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white rounded-lg text-xs font-bold shadow-xs transition-colors self-start sm:self-auto cursor-pointer"
-        >
-          <Upload className="w-3.5 h-3.5" />
-          <span>Upload Invoice PDF</span>
-        </button>
+        {canUploadOrProcess && (
+          <button
+            onClick={() => setIsUploadOpen(true)}
+            className="flex items-center gap-2 px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white rounded-lg text-xs font-bold shadow-xs transition-colors self-start sm:self-auto cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>Upload Invoice PDF</span>
+          </button>
+        )}
       </div>
+
+      {actionError && (
+        <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-center justify-between">
+          <span>{actionError}</span>
+          <button onClick={() => setActionError(null)} className="text-rose-500 hover:text-rose-700 font-bold ml-3">✕</button>
+        </div>
+      )}
 
       {/* Filter and Search Bar */}
       <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs flex flex-col md:flex-row items-center justify-between gap-3">
@@ -228,11 +263,11 @@ export const Invoices: React.FC = () => {
                     </td>
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-2">
-                        {inv.processingStatus === 'RECEIVED' && (
+                        {canUploadOrProcess && inv.processingStatus === 'RECEIVED' && (
                           <button
                             onClick={() => triggerWorkflowMutation.mutate(inv.id)}
                             disabled={triggerWorkflowMutation.isPending}
-                            title="Run Workflow"
+                            title="Reprocess Invoice Workflow"
                             className="p-1 text-indigo-600 hover:bg-indigo-50 rounded border border-indigo-200"
                           >
                             <Play className="w-3.5 h-3.5" />
@@ -327,6 +362,24 @@ export const Invoices: React.FC = () => {
                     Selected: {selectedFile.name} ({(selectedFile.size / 1024).toFixed(1)} KB)
                   </div>
                 )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Link Purchase Order (Optional)
+                </label>
+                <select
+                  value={selectedPoId}
+                  onChange={(e) => setSelectedPoId(e.target.value)}
+                  className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+                >
+                  <option value="">Auto-detect or associate later</option>
+                  {purchaseOrdersData?.content?.map((po) => (
+                    <option key={po.id} value={po.id}>
+                      {po.purchaseOrderNumber} ({po.currency} {Number(po.totalAmount).toFixed(2)})
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-2">

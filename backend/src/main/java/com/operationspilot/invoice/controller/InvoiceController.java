@@ -32,6 +32,7 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/invoices")
+@PreAuthorize("hasAnyRole('OWNER', 'ADMIN', 'OPERATOR', 'APPROVER', 'VIEWER')")
 @Tag(name = "Invoices", description = "Invoice upload, processing, validation, and historical inspection")
 public class InvoiceController {
 
@@ -81,6 +82,7 @@ public class InvoiceController {
     }
 
     @PostMapping("/{id}/validate")
+    @PreAuthorize("hasRole('OWNER') or hasRole('ADMIN') or hasRole('OPERATOR')")
     @Operation(summary = "Trigger deterministic business validation on demand")
     public ResponseEntity<ApiResponse<ValidationResult>> validateInvoice(@PathVariable UUID id) {
         return ResponseEntity.ok(ApiResponse.success(invoiceService.validateInvoice(id)));
@@ -93,6 +95,16 @@ public class InvoiceController {
             @PathVariable UUID id,
             @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(ApiResponse.success("Invoice reprocess started", invoiceService.reprocessInvoice(id, principal.getId())));
+    }
+
+    @PostMapping("/{id}/resolve-review")
+    @PreAuthorize("hasRole('OWNER') or hasRole('ADMIN') or hasRole('OPERATOR')")
+    @Operation(summary = "Resolve manual review hold and resume workflow execution")
+    public ResponseEntity<ApiResponse<InvoiceDetailDto>> resolveManualReview(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.success("Manual review resolved and workflow resumed",
+                invoiceService.resolveManualReview(id, principal.getId())));
     }
 
     @GetMapping("/{id}/document")

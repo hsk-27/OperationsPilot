@@ -59,8 +59,8 @@ public class GeminiAiProvider implements AiProvider {
                 "Document Text:\n" + request.getDocumentText();
 
         try {
-            String endpoint = String.format("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s",
-                    model, apiKey);
+            String endpoint = String.format("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent",
+                    model);
 
             Map<String, Object> requestPayload = new HashMap<>();
             Map<String, Object> contents = new HashMap<>();
@@ -79,6 +79,7 @@ public class GeminiAiProvider implements AiProvider {
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
             conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("x-goog-api-key", apiKey);
             conn.setConnectTimeout(timeoutSeconds * 1000);
             conn.setReadTimeout(timeoutSeconds * 1000);
             conn.setDoOutput(true);
@@ -118,24 +119,61 @@ public class GeminiAiProvider implements AiProvider {
 
         try {
             JsonNode data = objectMapper.readTree(jsonText);
-            if (data.has("invoiceNumber")) res.setInvoiceNumber(data.get("invoiceNumber").asText());
-            if (data.has("supplierName")) res.setSupplierName(data.get("supplierName").asText());
-            if (data.has("currency")) res.setCurrency(data.get("currency").asText());
+            if (data.hasNonNull("invoiceNumber")) res.setInvoiceNumber(data.get("invoiceNumber").asText());
+            if (data.hasNonNull("supplierName")) res.setSupplierName(data.get("supplierName").asText());
+            if (data.hasNonNull("supplierTaxIdentifier")) res.setSupplierTaxIdentifier(data.get("supplierTaxIdentifier").asText());
+            else if (data.hasNonNull("supplierTaxId")) res.setSupplierTaxIdentifier(data.get("supplierTaxId").asText());
+            if (data.hasNonNull("currency")) res.setCurrency(data.get("currency").asText());
 
-            if (data.has("invoiceDate")) {
+            if (data.hasNonNull("invoiceDate")) {
                 try {
                     res.setInvoiceDate(LocalDate.parse(data.get("invoiceDate").asText()));
                 } catch (Exception ignored) {}
             }
-            if (data.has("dueDate")) {
+            if (data.hasNonNull("dueDate")) {
                 try {
                     res.setDueDate(LocalDate.parse(data.get("dueDate").asText()));
                 } catch (Exception ignored) {}
             }
 
-            if (data.has("totalAmount")) res.setTotalAmount(new BigDecimal(data.get("totalAmount").asText()));
-            if (data.has("subtotal")) res.setSubtotal(new BigDecimal(data.get("subtotal").asText()));
-            if (data.has("taxAmount")) res.setTaxAmount(new BigDecimal(data.get("taxAmount").asText()));
+            if (data.hasNonNull("totalAmount")) {
+                try {
+                    res.setTotalAmount(new BigDecimal(data.get("totalAmount").asText()));
+                } catch (Exception ignored) {}
+            }
+            if (data.hasNonNull("subtotal")) {
+                try {
+                    res.setSubtotal(new BigDecimal(data.get("subtotal").asText()));
+                } catch (Exception ignored) {}
+            }
+            if (data.hasNonNull("taxAmount")) {
+                try {
+                    res.setTaxAmount(new BigDecimal(data.get("taxAmount").asText()));
+                } catch (Exception ignored) {}
+            }
+
+            if (data.has("lineItems") && data.get("lineItems").isArray()) {
+                java.util.List<InvoiceExtractionResult.ExtractedLineItem> items = new java.util.ArrayList<>();
+                for (JsonNode itemNode : data.get("lineItems")) {
+                    if (!itemNode.isObject()) continue;
+                    InvoiceExtractionResult.ExtractedLineItem line = new InvoiceExtractionResult.ExtractedLineItem();
+                    line.setDescription(itemNode.path("description").asText("Line Item"));
+                    if (itemNode.hasNonNull("quantity")) {
+                        try { line.setQuantity(new BigDecimal(itemNode.get("quantity").asText("1"))); } catch (Exception ignored) {}
+                    }
+                    if (itemNode.hasNonNull("unitPrice")) {
+                        try { line.setUnitPrice(new BigDecimal(itemNode.get("unitPrice").asText("0"))); } catch (Exception ignored) {}
+                    }
+                    if (itemNode.hasNonNull("taxRate")) {
+                        try { line.setTaxRate(new BigDecimal(itemNode.get("taxRate").asText("0"))); } catch (Exception ignored) {}
+                    }
+                    if (itemNode.hasNonNull("lineTotal")) {
+                        try { line.setLineTotal(new BigDecimal(itemNode.get("lineTotal").asText("0"))); } catch (Exception ignored) {}
+                    }
+                    items.add(line);
+                }
+                res.setLineItems(items);
+            }
 
             // Usage metadata
             JsonNode usage = rootNode.path("usageMetadata");

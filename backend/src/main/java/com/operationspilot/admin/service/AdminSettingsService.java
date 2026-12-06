@@ -11,6 +11,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -21,12 +26,15 @@ public class AdminSettingsService {
 
     private final OrganizationSettingsRepository settingsRepository;
     private final IntegrationConfigRepository integrationRepository;
+    private final IntegrationSecretCipher secretCipher;
 
     public AdminSettingsService(
             OrganizationSettingsRepository settingsRepository,
-            IntegrationConfigRepository integrationRepository) {
+            IntegrationConfigRepository integrationRepository,
+            IntegrationSecretCipher secretCipher) {
         this.settingsRepository = settingsRepository;
         this.integrationRepository = integrationRepository;
+        this.secretCipher = secretCipher;
     }
 
     @Transactional
@@ -72,19 +80,22 @@ public class AdminSettingsService {
     public IntegrationConfigDto createIntegration(CreateIntegrationRequest request) {
         UUID orgId = TenantContext.getCurrentTenant();
         String maskedKey = null;
+        String encryptedKey = null;
         if (request.getApiKey() != null && !request.getApiKey().isBlank()) {
             String key = request.getApiKey().trim();
-            maskedKey = key.length() > 4 ? "..." + key.substring(key.length() - 4) : "****";
+            encryptedKey = secretCipher.encrypt(key);
+            maskedKey = IntegrationSecretCipher.maskSecret(key);
         }
 
         IntegrationConfig config = new IntegrationConfig(
                 orgId,
-                request.getName(),
-                request.getIntegrationType(),
-                request.getEndpointUrl(),
+                request.getName().trim(),
+                request.getIntegrationType().trim(),
+                request.getEndpointUrl() != null ? request.getEndpointUrl().trim() : null,
                 request.getAuthType(),
                 maskedKey
         );
+        config.setEncryptedApiKey(encryptedKey);
         config = integrationRepository.save(config);
         return IntegrationConfigDto.from(config);
     }
@@ -95,21 +106,20 @@ public class AdminSettingsService {
         IntegrationConfig config = integrationRepository.findByIdAndOrganizationId(id, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("IntegrationConfig", id));
 
-        if (request.getName() != null && !request.getName().isBlank()) {
-            config.setName(request.getName().trim());
-        }
-        if (request.getEndpointUrl() != null) {
-            config.setEndpointUrl(request.getEndpointUrl().trim());
-        }
-        if (request.getAuthType() != null) {
-            config.setAuthType(request.getAuthType());
-        }
-        if (request.getStatus() != null) {
-            config.setStatus(request.getStatus().toUpperCase());
-        }
-        if (request.getApiKey() != null && !request.getApiKey().isBlank()) {
+        if (request.getName() != null && !request.getName().isBlank()) config.setName(request.getName().trim());
+        if (request.getEndpointUrl() != null) config.setEndpointUrl(request.getEndpointUrl().trim());
+        if (request.getAuthType() != null && !request.getAuthType().isBlank()) config.setAuthType(request.getAuthType().trim());
+        if (request.getStatus() != null && !request.getStatus().isBlank()) config.setStatus(request.getStatus().trim());
+
+        if (request.isClearApiKey()) {
+            config.setEncryptedApiKey(null);
+            config.setApiKeyMasked(null);
+        } else if (request.getApiKey() != null && !request.getApiKey().isBlank()) {
             String key = request.getApiKey().trim();
-            config.setApiKeyMasked(key.length() > 4 ? "..." + key.substring(key.length() - 4) : "****");
+            if (!IntegrationSecretCipher.looksMasked(key)) {
+                config.setEncryptedApiKey(secretCipher.encrypt(key));
+                config.setApiKeyMasked(IntegrationSecretCipher.maskSecret(key));
+            }
         }
 
         config.setUpdatedAt(Instant.now());
@@ -123,17 +133,107 @@ public class AdminSettingsService {
         IntegrationConfig config = integrationRepository.findByIdAndOrganizationId(id, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("IntegrationConfig", id));
 
-        Instant testedAt = Instant.now();
-        config.setLastTestedAt(testedAt);
-        config.setLastTestResult("SUCCESS");
-        config = integrationRepository.save(config);
+        config.setLastTestedAt(Instant.now());
 
-        return Map.of(
-                "integrationId", config.getId(),
-                "status", "CONNECTED",
-                "result", "SUCCESS",
-                "message", "Successfully verified connection to " + config.getName() + " (" + config.getIntegrationType() + ")",
-                "latencyMs", 42
-        );
+        if ("ERP_SIMULATOR".equalsIgnoreCase(config.getIntegrationType())) {
+            config.setLastTestResult("SIMULATED");
+            config = integrationRepository.save(config);
+            return Map.of(
+                    "integrationId", config.getId(),
+                    "status", "SIMULATED",
+                    "result", "SIMULATED",
+                    "message", "Simulated connectivity check succeeded for " + config.getName(),
+                    "latencyMs", 12
+            );
+        }
+
+        String endpoint = config.getEndpointUrl();
+        if (endpoint == null || endpoint.isBlank()) {
+            config.setLastTestResult("FAILED");
+            config = integrationRepository.save(config);
+            return Map.of(
+                    "integrationId", config.getId(),
+                    "status", "FAILED",
+                    "result", "FAILED",
+                    "message", "Endpoint URL is not configured for " + config.getName(),
+                    "latencyMs", 0
+            );
+        }
+
+        URI uri;
+        try {
+            uri = URI.create(endpoint.trim());
+            String scheme = uri.getScheme();
+            if (scheme == null || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))) {
+                throw new IllegalArgumentException("URL scheme must be http or https");
+            }
+        } catch (Exception ex) {
+            config.setLastTestResult("FAILED");
+            config = integrationRepository.save(config);
+            return Map.of(
+                    "integrationId", config.getId(),
+                    "status", "FAILED",
+                    "result", "FAILED",
+                    "message", "Invalid endpoint URL: " + ex.getMessage(),
+                    "latencyMs", 0
+            );
+        }
+
+        String decryptedSecret = null;
+        if (config.getEncryptedApiKey() != null && !config.getEncryptedApiKey().isBlank()) {
+            try {
+                decryptedSecret = secretCipher.decrypt(config.getEncryptedApiKey());
+            } catch (Exception ex) {
+                config.setLastTestResult("FAILED");
+                config = integrationRepository.save(config);
+                return Map.of(
+                        "integrationId", config.getId(),
+                        "status", "FAILED",
+                        "result", "FAILED",
+                        "message", "Stored integration credential could not be decrypted with the active encryption key.",
+                        "latencyMs", 0
+                );
+            }
+        }
+
+        long startMs = System.currentTimeMillis();
+        try (HttpClient client = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(3))
+                .build()) {
+            HttpRequest.Builder probeBuilder = HttpRequest.newBuilder(uri)
+                    .timeout(Duration.ofSeconds(3))
+                    .method("HEAD", HttpRequest.BodyPublishers.noBody());
+            if (decryptedSecret != null && !decryptedSecret.isBlank()) {
+                if ("BEARER".equalsIgnoreCase(config.getAuthType()) || "OAUTH2".equalsIgnoreCase(config.getAuthType())) {
+                    probeBuilder.header("Authorization", "Bearer " + decryptedSecret);
+                } else {
+                    probeBuilder.header("X-Api-Key", decryptedSecret);
+                }
+            }
+            HttpResponse<Void> resp = client.send(probeBuilder.build(), HttpResponse.BodyHandlers.discarding());
+            long latencyMs = System.currentTimeMillis() - startMs;
+            boolean ok = resp.statusCode() < 500;
+            config.setLastTestResult(ok ? "SUCCESS" : "HTTP_" + resp.statusCode());
+            config = integrationRepository.save(config);
+            return Map.of(
+                    "integrationId", config.getId(),
+                    "status", ok ? "CONNECTED" : "DEGRADED",
+                    "result", config.getLastTestResult(),
+                    "message", "Probe to " + endpoint + " returned HTTP " + resp.statusCode(),
+                    "latencyMs", latencyMs
+            );
+        } catch (Exception ex) {
+            long latencyMs = System.currentTimeMillis() - startMs;
+            String errMsg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+            config.setLastTestResult("UNREACHABLE");
+            config = integrationRepository.save(config);
+            return Map.of(
+                    "integrationId", config.getId(),
+                    "status", "UNREACHABLE",
+                    "result", "FAILED",
+                    "message", "Connection failed to " + endpoint + ": " + errMsg,
+                    "latencyMs", latencyMs
+            );
+        }
     }
 }
