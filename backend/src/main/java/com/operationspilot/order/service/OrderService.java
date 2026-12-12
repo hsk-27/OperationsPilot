@@ -44,6 +44,7 @@ public class OrderService {
     private static final Logger log = LoggerFactory.getLogger(OrderService.class);
 
     private final OrderRepository orderRepository;
+    private final PaymentRepository paymentRepository;
     private final CartRepository cartRepository;
     private final CartItemRepository cartItemRepository;
     private final ProductRepository productRepository;
@@ -62,7 +63,23 @@ public class OrderService {
                         IdempotencyService idempotencyService,
                         ObjectMapper objectMapper,
                         @Value("${operationspilot.reservation.ttl-minutes:15}") int reservationTtlMinutes) {
+        this(orderRepository, null, cartRepository, cartItemRepository, productRepository, inventoryService,
+                outboxService, idempotencyService, objectMapper, reservationTtlMinutes);
+    }
+
+    @Autowired
+    public OrderService(OrderRepository orderRepository,
+                        PaymentRepository paymentRepository,
+                        CartRepository cartRepository,
+                        CartItemRepository cartItemRepository,
+                        ProductRepository productRepository,
+                        InventoryService inventoryService,
+                        OutboxService outboxService,
+                        IdempotencyService idempotencyService,
+                        ObjectMapper objectMapper,
+                        @Value("${operationspilot.reservation.ttl-minutes:15}") int reservationTtlMinutes) {
         this.orderRepository = orderRepository;
+        this.paymentRepository = paymentRepository;
         this.cartRepository = cartRepository;
         this.cartItemRepository = cartItemRepository;
         this.productRepository = productRepository;
@@ -194,7 +211,8 @@ public class OrderService {
 
     @Transactional
     public OrderResponse cancelOrder(UUID orderId, CancelOrderRequest request, User user, boolean isAdmin) {
-        Order order = orderRepository.findById(orderId)
+        Order order = orderRepository.findByIdWithLock(orderId)
+                .or(() -> orderRepository.findById(orderId))
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found: " + orderId));
 
         // Ownership enforcement
@@ -205,6 +223,13 @@ public class OrderService {
         if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
             throw new BusinessRuleViolationException(
                     "Only unpaid orders (PENDING_PAYMENT) can be cancelled directly. Use returns & refunds for paid orders.");
+        }
+
+        if (paymentRepository != null && paymentRepository.findByOrderId(orderId).stream()
+                .anyMatch(payment -> payment.getStatus() == PaymentStatus.PENDING
+                        || payment.getStatus() == PaymentStatus.UNCERTAIN)) {
+            throw new BusinessRuleViolationException(
+                    "Order cannot be cancelled while payment is pending or awaiting reconciliation");
         }
 
         order.transitionTo(OrderStatus.CANCELLED);
