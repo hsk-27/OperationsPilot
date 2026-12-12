@@ -23,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 public class FulfilmentService {
@@ -51,23 +52,39 @@ public class FulfilmentService {
                 : sellerRepository.findByUserId(sellerUser.getId())
                         .orElseThrow(() -> new ResourceNotFoundException("Seller profile not found for user: " + sellerUser.getId()));
 
-        Order order = orderRepository.findById(request.orderId())
+        Order order = orderRepository.findByIdWithLock(request.orderId())
+                .or(() -> orderRepository.findById(request.orderId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found: " + request.orderId()));
 
         // Enforce that order is paid and eligible for shipment
-        if (order.getStatus() != OrderStatus.CONFIRMED && order.getStatus() != OrderStatus.PROCESSING) {
+        if (order.getStatus() != OrderStatus.CONFIRMED && order.getStatus() != OrderStatus.PROCESSING
+                && order.getStatus() != OrderStatus.SHIPPED) {
             throw new BusinessRuleViolationException(
-                    "Order cannot be fulfilled in status " + order.getStatus() + ". Must be CONFIRMED or PROCESSING.");
+                    "Order cannot be fulfilled in status " + order.getStatus() + ". Must be CONFIRMED, PROCESSING, or SHIPPED.");
         }
 
         if (order.getItems() == null || order.getItems().isEmpty()) {
             throw new BusinessRuleViolationException("Order has no items to fulfill");
         }
 
+        List<Seller> participatingSellers = order.getItems().stream()
+                .map(com.operationspilot.order.domain.OrderItem::getSeller)
+                .collect(Collectors.toMap(Seller::getId, s -> s, (first, ignored) -> first))
+                .values().stream().toList();
+
         Seller seller;
         if (sellerUser.getRole() == Role.ADMIN) {
-            seller = sellerRepository.findByUserId(sellerUser.getId())
-                    .orElseGet(() -> order.getItems().get(0).getSeller());
+            if (request.sellerId() != null) {
+                seller = participatingSellers.stream()
+                        .filter(candidate -> candidate.getId().equals(request.sellerId()))
+                        .findFirst()
+                        .orElseThrow(() -> new BusinessRuleViolationException("Selected seller has no items in this order"));
+            } else {
+                seller = participatingSellers.stream()
+                        .filter(candidate -> !shipmentRepository.existsByOrderIdAndSellerId(order.getId(), candidate.getId()))
+                        .findFirst()
+                        .orElseThrow(() -> new BusinessRuleViolationException("Every seller in this order already has a shipment"));
+            }
         } else {
             seller = directSeller;
             boolean sellerIsParticipant = order.getItems().stream()
@@ -75,6 +92,10 @@ public class FulfilmentService {
             if (!sellerIsParticipant) {
                 throw new UnauthorizedException("You have no items in this order to fulfill");
             }
+        }
+
+        if (shipmentRepository.existsByOrderIdAndSellerId(order.getId(), seller.getId())) {
+            throw new BusinessRuleViolationException("This seller already has a shipment for the order");
         }
 
         Shipment shipment = new Shipment(
@@ -86,9 +107,11 @@ public class FulfilmentService {
         );
         shipment = shipmentRepository.save(shipment);
 
-        // Transition order state to SHIPPED
-        order.transitionTo(OrderStatus.SHIPPED);
-        orderRepository.save(order);
+        // Keep the order SHIPPED while each participating seller dispatches their own parcel.
+        if (order.getStatus() != OrderStatus.SHIPPED) {
+            order.transitionTo(OrderStatus.SHIPPED);
+            orderRepository.save(order);
+        }
 
         outboxService.publishEvent(
                 "SHIPMENT_CREATED",
@@ -112,18 +135,32 @@ public class FulfilmentService {
         Shipment shipment = shipmentRepository.findById(shipmentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Shipment not found: " + shipmentId));
 
-        Order order = shipment.getOrder();
+        Order order = orderRepository.findByIdWithLock(shipment.getOrder().getId()).orElse(shipment.getOrder());
 
         if (user.getRole() != Role.ADMIN
                 && !shipment.getSeller().getUser().getId().equals(user.getId())) {
             throw new UnauthorizedException("You are not authorized to confirm delivery for another seller's shipment");
         }
 
+        if (shipment.getStatus() == com.operationspilot.fulfilment.domain.ShipmentStatus.DELIVERED) {
+            return ShipmentResponse.from(shipment);
+        }
+
         shipment.markDelivered();
         shipmentRepository.save(shipment);
 
-        order.transitionTo(OrderStatus.DELIVERED);
-        orderRepository.save(order);
+        List<UUID> participatingSellerIds = order.getItems().stream()
+                .map(item -> item.getSeller().getId())
+                .distinct()
+                .toList();
+        Map<UUID, com.operationspilot.fulfilment.domain.ShipmentStatus> shipmentStatuses = shipmentRepository.findByOrderId(order.getId()).stream()
+                .collect(Collectors.toMap(s -> s.getSeller().getId(), Shipment::getStatus, (first, ignored) -> first));
+        boolean allSellerShipmentsDelivered = !participatingSellerIds.isEmpty()
+                && participatingSellerIds.stream().allMatch(id -> shipmentStatuses.get(id) == com.operationspilot.fulfilment.domain.ShipmentStatus.DELIVERED);
+        if (allSellerShipmentsDelivered && order.getStatus() != OrderStatus.DELIVERED) {
+            order.transitionTo(OrderStatus.DELIVERED);
+            orderRepository.save(order);
+        }
 
         outboxService.publishEvent(
                 "SHIPMENT_DELIVERED",
@@ -143,16 +180,18 @@ public class FulfilmentService {
 
         boolean isAdmin = user.getRole() == Role.ADMIN;
         boolean isCustomer = order.getCustomer().getId().equals(user.getId());
-        boolean isParticipatingSeller = user.getRole() == Role.SELLER &&
-                sellerRepository.findByUserId(user.getId())
-                        .map(seller -> order.getItems().stream().anyMatch(i -> i.getSeller().getId().equals(seller.getId())))
-                        .orElse(false);
+        Seller actorSeller = user.getRole() == Role.SELLER
+                ? sellerRepository.findByUserId(user.getId()).orElse(null)
+                : null;
+        boolean isParticipatingSeller = actorSeller != null
+                && order.getItems().stream().anyMatch(i -> i.getSeller().getId().equals(actorSeller.getId()));
 
         if (!isAdmin && !isCustomer && !isParticipatingSeller) {
             throw new UnauthorizedException("You are not authorized to view shipments for this order");
         }
 
         return shipmentRepository.findByOrderId(orderId).stream()
+                .filter(shipment -> actorSeller == null || shipment.getSeller().getId().equals(actorSeller.getId()))
                 .map(ShipmentResponse::from)
                 .toList();
     }

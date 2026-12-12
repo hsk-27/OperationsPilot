@@ -193,6 +193,7 @@ class EndToEndCommerceWorkflowTest {
                 shipmentResponse.id(), order, seller, "UPS Express", "UPS-TRACK-999"
         );
         when(shipmentRepository.findById(shipmentEntity.getId())).thenReturn(Optional.of(shipmentEntity));
+        when(shipmentRepository.findByOrderId(order.getId())).thenReturn(List.of(shipmentEntity));
 
         ShipmentResponse deliveredResponse = fulfilmentService.confirmDelivery(shipmentEntity.getId(), sellerUser);
         assertThat(deliveredResponse.status()).isEqualTo(com.operationspilot.fulfilment.domain.ShipmentStatus.DELIVERED);

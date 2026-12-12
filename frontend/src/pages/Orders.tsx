@@ -22,7 +22,22 @@ export const Orders: React.FC = () => {
   const queryClient = useQueryClient();
   const { hasRole } = useAuth();
   const isOpsOrSeller = hasRole(['OWNER', 'ADMIN', 'SELLER', 'OPERATOR']);
-  const canFulfil = hasRole(['OWNER', 'ADMIN', 'SELLER']);
+  const isSeller = hasRole(['SELLER']);
+  const canFulfil = hasRole(['ADMIN', 'SELLER']);
+
+  const canCreateShipment = (order: Order) => {
+    if (!canFulfil) return false;
+    if (order.status === 'CONFIRMED' || order.status === 'PROCESSING') return true;
+    if (order.status !== 'SHIPPED') return false;
+
+    const shipments = selectedOrder?.id === order.id ? orderShipments : [];
+    if (isSeller) {
+      return !shipments.some(shipment => order.items.some(item => item.sellerId === shipment.sellerId));
+    }
+    const sellerIds = new Set(order.items.map(item => item.sellerId));
+    const dispatchedSellerIds = new Set(shipments.map(shipment => shipment.sellerId));
+    return [...sellerIds].some(sellerId => !dispatchedSellerIds.has(sellerId));
+  };
 
   const [activeTab, setActiveTab] = useState<'orders' | 'returns'>('orders');
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
@@ -275,7 +290,7 @@ export const Orders: React.FC = () => {
                                 </button>
                               </>
                             )}
-                            {order.status === 'CONFIRMED' && canFulfil && (
+                            {canCreateShipment(order) && (
                               <button
                                 onClick={() => setShipModalOrder(order)}
                                 className="inline-flex items-center gap-1 px-2 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-[11px] font-semibold"

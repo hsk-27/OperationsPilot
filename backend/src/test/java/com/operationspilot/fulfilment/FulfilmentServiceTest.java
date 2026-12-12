@@ -119,6 +119,24 @@ class FulfilmentServiceTest {
     }
 
     @Test
+    @DisplayName("Seller can view only their own shipment on a multi-seller order")
+    void sellerShipmentQueryHidesOtherSellersTracking() {
+        User secondSellerUser = new User(UUID.randomUUID(), "seller2@stockflow.com", "hash", "Seller Two", Role.SELLER);
+        Seller secondSeller = new Seller(UUID.randomUUID(), secondSellerUser, "SecondStore", "seller2@stockflow.com", SellerStatus.ACTIVE);
+        confirmedOrder.addItem(new OrderItem(UUID.randomUUID(), confirmedOrder, secondSeller, UUID.randomUUID(), "SKU-TWO", "Second item",
+                BigDecimal.valueOf(25), 1, BigDecimal.ZERO, "USD"));
+        Shipment ownShipment = new Shipment(UUID.randomUUID(), confirmedOrder, seller, "FedEx", "TRK-OWN");
+        Shipment otherShipment = new Shipment(UUID.randomUUID(), confirmedOrder, secondSeller, "DHL", "TRK-OTHER");
+        when(orderRepository.findById(confirmedOrder.getId())).thenReturn(Optional.of(confirmedOrder));
+        when(sellerRepository.findByUserId(sellerUser.getId())).thenReturn(Optional.of(seller));
+        when(shipmentRepository.findByOrderId(confirmedOrder.getId())).thenReturn(List.of(ownShipment, otherShipment));
+
+        List<ShipmentResponse> responses = fulfilmentService.getShipmentsForOrder(confirmedOrder.getId(), sellerUser);
+
+        assertThat(responses).extracting(ShipmentResponse::trackingNumber).containsExactly("TRK-OWN");
+    }
+
+    @Test
     @DisplayName("Should allow seller to view their dispatched shipments")
     void shouldRetrieveSellerShipments() {
         when(sellerRepository.findByUserId(sellerUser.getId())).thenReturn(Optional.of(seller));
@@ -153,6 +171,8 @@ class FulfilmentServiceTest {
         Shipment shipment = new Shipment(UUID.randomUUID(), confirmedOrder, seller, "FedEx", "TRK-DELIV-1");
 
         when(shipmentRepository.findById(shipment.getId())).thenReturn(Optional.of(shipment));
+        when(orderRepository.findByIdWithLock(confirmedOrder.getId())).thenReturn(Optional.of(confirmedOrder));
+        when(shipmentRepository.findByOrderId(confirmedOrder.getId())).thenReturn(List.of(shipment));
 
         ShipmentResponse response = fulfilmentService.confirmDelivery(shipment.getId(), sellerUser);
 
@@ -160,5 +180,37 @@ class FulfilmentServiceTest {
         assertThat(confirmedOrder.getStatus()).isEqualTo(OrderStatus.DELIVERED);
         verify(shipmentRepository).save(shipment);
         verify(outboxService).publishEvent(eq("SHIPMENT_DELIVERED"), eq("Shipment"), eq(shipment.getId().toString()), any());
+    }
+
+    @Test
+    @DisplayName("Multi-seller orders stay SHIPPED until every seller's shipment is delivered")
+    void multiSellerOrderRequiresEveryShipmentForDelivery() {
+        User secondSellerUser = new User(UUID.randomUUID(), "seller2@stockflow.com", "hash", "Seller Two", Role.SELLER);
+        Seller secondSeller = new Seller(UUID.randomUUID(), secondSellerUser, "SecondStore", "seller2@stockflow.com", SellerStatus.ACTIVE);
+        confirmedOrder.addItem(new OrderItem(UUID.randomUUID(), confirmedOrder, secondSeller, UUID.randomUUID(), "SKU-TWO", "Second item",
+                BigDecimal.valueOf(25), 1, BigDecimal.ZERO, "USD"));
+
+        when(sellerRepository.findByUserId(sellerUser.getId())).thenReturn(Optional.of(seller));
+        when(sellerRepository.findByUserId(secondSellerUser.getId())).thenReturn(Optional.of(secondSeller));
+        when(orderRepository.findByIdWithLock(confirmedOrder.getId())).thenReturn(Optional.of(confirmedOrder));
+        when(shipmentRepository.existsByOrderIdAndSellerId(confirmedOrder.getId(), seller.getId())).thenReturn(false);
+        when(shipmentRepository.existsByOrderIdAndSellerId(confirmedOrder.getId(), secondSeller.getId())).thenReturn(false);
+        when(shipmentRepository.save(any(Shipment.class))).thenAnswer(i -> i.getArgument(0));
+
+        Shipment first = new Shipment(UUID.randomUUID(), confirmedOrder, seller, "Carrier", "TRACK-1");
+        Shipment second = new Shipment(UUID.randomUUID(), confirmedOrder, secondSeller, "Carrier", "TRACK-2");
+        when(shipmentRepository.findById(first.getId())).thenReturn(Optional.of(first));
+        when(shipmentRepository.findById(second.getId())).thenReturn(Optional.of(second));
+        when(shipmentRepository.findByOrderId(confirmedOrder.getId())).thenAnswer(i -> List.of(first, second));
+
+        fulfilmentService.createShipment(new CreateShipmentRequest(confirmedOrder.getId(), "Carrier", "TRACK-1"), sellerUser);
+        assertThat(confirmedOrder.getStatus()).isEqualTo(OrderStatus.SHIPPED);
+        fulfilmentService.createShipment(new CreateShipmentRequest(confirmedOrder.getId(), "Carrier", "TRACK-2"), secondSellerUser);
+        assertThat(confirmedOrder.getStatus()).isEqualTo(OrderStatus.SHIPPED);
+
+        fulfilmentService.confirmDelivery(first.getId(), sellerUser);
+        assertThat(confirmedOrder.getStatus()).isEqualTo(OrderStatus.SHIPPED);
+        fulfilmentService.confirmDelivery(second.getId(), secondSellerUser);
+        assertThat(confirmedOrder.getStatus()).isEqualTo(OrderStatus.DELIVERED);
     }
 }

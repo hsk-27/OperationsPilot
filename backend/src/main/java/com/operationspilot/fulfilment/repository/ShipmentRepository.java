@@ -11,4 +11,5 @@ import java.util.UUID;
 public interface ShipmentRepository extends JpaRepository<Shipment, UUID> {
     List<Shipment> findByOrderId(UUID orderId);
     List<Shipment> findBySellerId(UUID sellerId);
+    boolean existsByOrderIdAndSellerId(UUID orderId, UUID sellerId);
 }
