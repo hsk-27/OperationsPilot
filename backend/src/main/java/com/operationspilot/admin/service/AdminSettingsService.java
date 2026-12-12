@@ -74,21 +74,45 @@ public class AdminSettingsService {
                 .orElseGet(() -> new OrganizationSettings(orgId));
 
         if (updates.containsKey("approvalThresholdAmount") && updates.get("approvalThresholdAmount") != null) {
-            settings.setApprovalThresholdAmount(new BigDecimal(updates.get("approvalThresholdAmount").toString()));
+            settings.setApprovalThresholdAmount(nonNegativeDecimal("approvalThresholdAmount", updates.get("approvalThresholdAmount")));
         }
         if (updates.containsKey("matchingToleranceAmount") && updates.get("matchingToleranceAmount") != null) {
-            settings.setMatchingToleranceAmount(new BigDecimal(updates.get("matchingToleranceAmount").toString()));
+            settings.setMatchingToleranceAmount(nonNegativeDecimal("matchingToleranceAmount", updates.get("matchingToleranceAmount")));
         }
         if (updates.containsKey("duplicateWindowDays") && updates.get("duplicateWindowDays") != null) {
-            settings.setDuplicateWindowDays(Integer.parseInt(updates.get("duplicateWindowDays").toString()));
+            int days;
+            try {
+                days = Integer.parseInt(updates.get("duplicateWindowDays").toString());
+            } catch (NumberFormatException ex) {
+                throw new BusinessRuleViolationException("duplicateWindowDays must be a non-negative whole number");
+            }
+            if (days < 0) throw new BusinessRuleViolationException("duplicateWindowDays must be non-negative");
+            settings.setDuplicateWindowDays(days);
         }
         if (updates.containsKey("autoExportApproved") && updates.get("autoExportApproved") != null) {
-            settings.setAutoExportApproved(Boolean.parseBoolean(updates.get("autoExportApproved").toString()));
+            Object value = updates.get("autoExportApproved");
+            if (!(value instanceof Boolean) && !"true".equalsIgnoreCase(value.toString()) && !"false".equalsIgnoreCase(value.toString())) {
+                throw new BusinessRuleViolationException("autoExportApproved must be true or false");
+            }
+            settings.setAutoExportApproved(Boolean.parseBoolean(value.toString()));
         }
 
         settings.setUpdatedAt(Instant.now());
         settings = settingsRepository.save(settings);
         return OrganizationSettingsDto.from(settings);
+    }
+
+    private BigDecimal nonNegativeDecimal(String name, Object value) {
+        BigDecimal parsed;
+        try {
+            parsed = new BigDecimal(value.toString());
+        } catch (NumberFormatException ex) {
+            throw new BusinessRuleViolationException(name + " must be a valid non-negative amount");
+        }
+        if (parsed.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessRuleViolationException(name + " must be non-negative");
+        }
+        return parsed;
     }
 
     @Transactional(readOnly = true)

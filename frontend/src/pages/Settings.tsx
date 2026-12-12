@@ -88,10 +88,13 @@ export const Settings: React.FC = () => {
 
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
+    const approvalThresholdAmount = Number.parseFloat(formData.approvalThresholdAmount);
+    const matchingToleranceAmount = Number.parseFloat(formData.matchingToleranceAmount);
+    const duplicateWindowDays = Number.parseInt(formData.duplicateWindowDays, 10);
     updateSettingsMutation.mutate({
-      approvalThresholdAmount: parseFloat(formData.approvalThresholdAmount) || 5000,
-      matchingToleranceAmount: parseFloat(formData.matchingToleranceAmount) || 1,
-      duplicateWindowDays: parseInt(formData.duplicateWindowDays, 10) || 90,
+      approvalThresholdAmount: Number.isFinite(approvalThresholdAmount) ? approvalThresholdAmount : 5000,
+      matchingToleranceAmount: Number.isFinite(matchingToleranceAmount) ? matchingToleranceAmount : 1,
+      duplicateWindowDays: Number.isFinite(duplicateWindowDays) ? duplicateWindowDays : 90,
       autoExportApproved: formData.autoExportApproved,
     });
   };

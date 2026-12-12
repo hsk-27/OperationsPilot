@@ -8,6 +8,7 @@ import com.operationspilot.admin.repository.OrganizationSettingsRepository;
 import com.operationspilot.admin.service.AdminSettingsService;
 import com.operationspilot.admin.service.IntegrationSecretCipher;
 import com.operationspilot.common.tenant.TenantContext;
+import com.operationspilot.common.exception.BusinessRuleViolationException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -114,6 +115,19 @@ public class AdminSettingsServiceTest {
         assertEquals(new BigDecimal("10000.00"), updated.getApprovalThresholdAmount());
         assertEquals(new BigDecimal("5.00"), updated.getMatchingToleranceAmount());
         assertTrue(updated.isAutoExportApproved());
+    }
+
+    @Test
+    @DisplayName("Reject negative operational policy values")
+    public void rejectsNegativePolicyValues() {
+        assertThrows(BusinessRuleViolationException.class,
+                () -> adminSettingsService.updateSettings(Map.of("approvalThresholdAmount", "-1.00")));
+        assertThrows(BusinessRuleViolationException.class,
+                () -> adminSettingsService.updateSettings(Map.of("matchingToleranceAmount", "-0.01")));
+        assertThrows(BusinessRuleViolationException.class,
+                () -> adminSettingsService.updateSettings(Map.of("duplicateWindowDays", -1)));
+        assertThrows(BusinessRuleViolationException.class,
+                () -> adminSettingsService.updateSettings(Map.of("autoExportApproved", "yes")));
     }
 
     @Test
