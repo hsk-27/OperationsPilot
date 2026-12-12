@@ -19,11 +19,17 @@ public interface InventoryRepository extends JpaRepository<Inventory, UUID> {
 
     Optional<Inventory> findBySku(String sku);
 
+    Optional<Inventory> findBySkuAndSellerId(String sku, UUID sellerId);
+
     Optional<Inventory> findByProductId(UUID productId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT i FROM Inventory i WHERE i.sku = :sku")
     Optional<Inventory> findBySkuWithLock(@Param("sku") String sku);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT i FROM Inventory i WHERE i.sku = :sku AND i.seller.id = :sellerId")
+    Optional<Inventory> findBySkuAndSellerIdWithLock(@Param("sku") String sku, @Param("sellerId") UUID sellerId);
 
     /**
      * Locks inventory rows ordered strictly ascending by SKU to guarantee deadlock prevention
@@ -35,6 +41,9 @@ public interface InventoryRepository extends JpaRepository<Inventory, UUID> {
 
     @Query("SELECT i FROM Inventory i WHERE (i.onHand - i.reserved) <= :threshold")
     List<Inventory> findLowStock(@Param("threshold") int threshold);
+
+    @Query("SELECT i FROM Inventory i WHERE i.seller.id = :sellerId AND (i.onHand - i.reserved) <= :threshold")
+    List<Inventory> findLowStockBySellerId(@Param("sellerId") UUID sellerId, @Param("threshold") int threshold);
 
     @Query("SELECT COUNT(i) FROM Inventory i WHERE (i.onHand - i.reserved) <= :threshold")
     long countLowStock(@Param("threshold") int threshold);

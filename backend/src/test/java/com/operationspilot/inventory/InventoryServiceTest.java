@@ -1,6 +1,7 @@
 package com.operationspilot.inventory;
 
 import com.operationspilot.catalog.domain.Product;
+import com.operationspilot.common.exception.ResourceNotFoundException;
 import com.operationspilot.identity.domain.Role;
 import com.operationspilot.identity.domain.User;
 import com.operationspilot.inventory.domain.Inventory;
@@ -99,5 +100,19 @@ class InventoryServiceTest {
         assertThat(saved.getNewOnHand()).isEqualTo(25);
         assertThat(saved.getQuantityChange()).isEqualTo(5);
         assertThat(saved.getReasonCode()).isEqualTo("RESTOCK");
+    }
+
+    @Test
+    @DisplayName("Seller stock adjustments are looked up within that seller's inventory")
+    void sellerCannotAdjustAnotherSellersSku() {
+        UUID sellerId = UUID.randomUUID();
+        StockAdjustmentRequest request = new StockAdjustmentRequest("SKU-A", 25, "RESTOCK", "PO-109");
+        when(inventoryRepository.findBySkuAndSellerIdWithLock("SKU-A", sellerId)).thenReturn(Optional.empty());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> inventoryService.adjustStock(request, "seller", sellerId))
+                .isInstanceOf(ResourceNotFoundException.class);
+        verify(inventoryRepository).findBySkuAndSellerIdWithLock("SKU-A", sellerId);
+        verify(inventoryRepository, never()).findBySkuWithLock(anyString());
+        verifyNoInteractions(movementRepository);
     }
 }

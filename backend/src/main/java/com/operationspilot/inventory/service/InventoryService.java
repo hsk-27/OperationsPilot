@@ -44,26 +44,58 @@ public class InventoryService {
 
     @Transactional(readOnly = true)
     public Page<InventoryResponse> listInventory(Pageable pageable) {
+        return listInventory(pageable, null);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<InventoryResponse> listInventory(Pageable pageable, UUID sellerId) {
+        if (sellerId != null) {
+            return inventoryRepository.findBySellerId(sellerId, pageable).map(InventoryResponse::from);
+        }
         return inventoryRepository.findAll(pageable)
                 .map(InventoryResponse::from);
     }
 
     @Transactional(readOnly = true)
     public InventoryResponse getInventoryBySku(String sku) {
-        Inventory inventory = inventoryRepository.findBySku(sku.toUpperCase().trim())
+        return getInventoryBySku(sku, null);
+    }
+
+    @Transactional(readOnly = true)
+    public InventoryResponse getInventoryBySku(String sku, UUID sellerId) {
+        String normalizedSku = sku.toUpperCase().trim();
+        Inventory inventory = (sellerId == null
+                ? inventoryRepository.findBySku(normalizedSku)
+                : inventoryRepository.findBySkuAndSellerId(normalizedSku, sellerId))
                 .orElseThrow(() -> new ResourceNotFoundException("Inventory not found for SKU: " + sku));
         return InventoryResponse.from(inventory);
     }
 
     @Transactional(readOnly = true)
     public List<InventoryResponse> getLowStockReport(int threshold) {
-        return inventoryRepository.findLowStock(threshold).stream()
+        return getLowStockReport(threshold, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<InventoryResponse> getLowStockReport(int threshold, UUID sellerId) {
+        var lowStock = sellerId == null
+                ? inventoryRepository.findLowStock(threshold)
+                : inventoryRepository.findLowStockBySellerId(sellerId, threshold);
+        return lowStock.stream()
                 .map(InventoryResponse::from)
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public Page<InventoryMovementResponse> getMovementHistory(String sku, Pageable pageable) {
+        return getMovementHistory(sku, pageable, null);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<InventoryMovementResponse> getMovementHistory(String sku, Pageable pageable, UUID sellerId) {
+        if (sellerId != null && inventoryRepository.findBySkuAndSellerId(sku.toUpperCase().trim(), sellerId).isEmpty()) {
+            throw new ResourceNotFoundException("Inventory not found for SKU: " + sku);
+        }
         return movementRepository.findBySkuOrderByCreatedAtDesc(sku.toUpperCase().trim(), pageable)
                 .map(InventoryMovementResponse::from);
     }
@@ -73,8 +105,15 @@ public class InventoryService {
      */
     @Transactional
     public InventoryResponse adjustStock(StockAdjustmentRequest request, String performedBy) {
+        return adjustStock(request, performedBy, null);
+    }
+
+    @Transactional
+    public InventoryResponse adjustStock(StockAdjustmentRequest request, String performedBy, UUID sellerId) {
         String sku = request.sku().toUpperCase().trim();
-        Inventory inventory = inventoryRepository.findBySkuWithLock(sku)
+        Inventory inventory = (sellerId == null
+                ? inventoryRepository.findBySkuWithLock(sku)
+                : inventoryRepository.findBySkuAndSellerIdWithLock(sku, sellerId))
                 .orElseThrow(() -> new ResourceNotFoundException("Inventory not found for SKU: " + sku));
 
         int previousOnHand = inventory.getOnHand();
