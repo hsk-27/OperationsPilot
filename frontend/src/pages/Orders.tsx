@@ -222,7 +222,7 @@ export const Orders: React.FC = () => {
                   <tr>
                     <th className="py-3 px-4">Order #</th>
                     <th className="py-3 px-4">Items</th>
-                    <th className="py-3 px-4 text-right">Total</th>
+                    <th className="py-3 px-4 text-right">{isSeller ? 'Your subtotal' : 'Total'}</th>
                     <th className="py-3 px-4">Status</th>
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>

@@ -7,6 +7,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.Objects;
 
 public record OrderResponse(
         UUID id,
@@ -33,5 +34,19 @@ public record OrderResponse(
                 order.getCreatedAt(),
                 order.getUpdatedAt()
         );
+    }
+
+    public static OrderResponse forSeller(Order order, UUID sellerId) {
+        List<OrderItemResponse> sellerItems = order.getItems().stream()
+                .filter(item -> Objects.equals(item.getSeller().getId(), sellerId))
+                .map(OrderItemResponse::from)
+                .toList();
+        BigDecimal sellerSubtotal = order.getItems().stream()
+                .filter(item -> Objects.equals(item.getSeller().getId(), sellerId))
+                .map(item -> item.getSubtotal() != null ? item.getSubtotal() : BigDecimal.ZERO)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return new OrderResponse(order.getId(), order.getOrderNumber(), order.getCustomer().getId(), order.getStatus(),
+                sellerSubtotal, order.getCurrency(), order.getShippingAddress(), sellerItems,
+                order.getCreatedAt(), order.getUpdatedAt());
     }
 }

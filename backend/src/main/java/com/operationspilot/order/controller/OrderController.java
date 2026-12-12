@@ -7,6 +7,8 @@ import com.operationspilot.order.dto.CancelOrderRequest;
 import com.operationspilot.order.dto.CheckoutRequest;
 import com.operationspilot.order.dto.OrderResponse;
 import com.operationspilot.order.service.OrderService;
+import com.operationspilot.seller.repository.SellerRepository;
+import com.operationspilot.common.exception.ResourceNotFoundException;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -26,9 +28,11 @@ import java.util.UUID;
 public class OrderController {
 
     private final OrderService orderService;
+    private final SellerRepository sellerRepository;
 
-    public OrderController(OrderService orderService) {
+    public OrderController(OrderService orderService, SellerRepository sellerRepository) {
         this.orderService = orderService;
+        this.sellerRepository = sellerRepository;
     }
 
     @PostMapping("/checkout")
@@ -60,9 +64,15 @@ public class OrderController {
     @Operation(summary = "Operations & Seller: List all platform orders for fulfilment and monitoring")
     public ResponseEntity<PageResponse<OrderResponse>> getManageableOrders(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
+            @RequestParam(defaultValue = "20") int size,
+            @AuthenticationPrincipal UserPrincipal principal) {
 
         PageRequest pageRequest = PageRequest.of(Math.max(0, page), Math.min(100, Math.max(1, size)));
+        if (principal.getRole() == Role.SELLER) {
+            var seller = sellerRepository.findByUserId(principal.getId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Seller profile not found for user: " + principal.getId()));
+            return ResponseEntity.ok(PageResponse.from(orderService.getSellerOrders(seller.getId(), pageRequest)));
+        }
         return ResponseEntity.ok(PageResponse.from(orderService.getAllOrders(pageRequest)));
     }
 

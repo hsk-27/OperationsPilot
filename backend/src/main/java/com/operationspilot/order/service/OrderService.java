@@ -21,10 +21,13 @@ import com.operationspilot.order.dto.CancelOrderRequest;
 import com.operationspilot.order.dto.CheckoutRequest;
 import com.operationspilot.order.dto.OrderResponse;
 import com.operationspilot.order.repository.OrderRepository;
+import com.operationspilot.payment.domain.PaymentStatus;
+import com.operationspilot.payment.repository.PaymentRepository;
 import com.operationspilot.outbox.service.OutboxService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -250,5 +253,11 @@ public class OrderService {
     public Page<OrderResponse> getAllOrders(Pageable pageable) {
         return orderRepository.findAllByOrderByCreatedAtDesc(pageable)
                 .map(OrderResponse::from);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<OrderResponse> getSellerOrders(UUID sellerId, Pageable pageable) {
+        return orderRepository.findOrdersContainingSeller(sellerId, pageable)
+                .map(order -> OrderResponse.forSeller(order, sellerId));
     }
 }
