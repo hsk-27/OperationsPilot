@@ -22,6 +22,9 @@ import static org.junit.jupiter.api.Assertions.*;
 public class AdminSettingsServiceTest {
 
     private AdminSettingsService adminSettingsService;
+    private OrganizationSettingsRepository settingsRepository;
+    private IntegrationConfigRepository integrationRepository;
+    private IntegrationSecretCipher secretCipher;
     private final UUID tenantId = UUID.randomUUID();
     private final Map<UUID, OrganizationSettings> settingsStore = new HashMap<>();
     private final Map<UUID, IntegrationConfig> integrationStore = new HashMap<>();
@@ -32,7 +35,7 @@ public class AdminSettingsServiceTest {
         settingsStore.clear();
         integrationStore.clear();
 
-        OrganizationSettingsRepository settingsRepo = (OrganizationSettingsRepository) Proxy.newProxyInstance(
+        settingsRepository = (OrganizationSettingsRepository) Proxy.newProxyInstance(
                 OrganizationSettingsRepository.class.getClassLoader(),
                 new Class<?>[]{OrganizationSettingsRepository.class},
                 (proxy, method, args) -> {
@@ -53,7 +56,7 @@ public class AdminSettingsServiceTest {
                 }
         );
 
-        IntegrationConfigRepository integrationRepo = (IntegrationConfigRepository) Proxy.newProxyInstance(
+        integrationRepository = (IntegrationConfigRepository) Proxy.newProxyInstance(
                 IntegrationConfigRepository.class.getClassLoader(),
                 new Class<?>[]{IntegrationConfigRepository.class},
                 (proxy, method, args) -> {
@@ -84,8 +87,8 @@ public class AdminSettingsServiceTest {
                 }
         );
 
-        IntegrationSecretCipher secretCipher = new IntegrationSecretCipher("test-only-integration-aes256-gcm-key-2026");
-        adminSettingsService = new AdminSettingsService(settingsRepo, integrationRepo, secretCipher);
+        secretCipher = new IntegrationSecretCipher("test-only-integration-aes256-gcm-key-2026");
+        adminSettingsService = new AdminSettingsService(settingsRepository, integrationRepository, secretCipher);
     }
 
     @AfterEach
@@ -142,6 +145,16 @@ public class AdminSettingsServiceTest {
         assertTrue(storedAfterCreate.getEncryptedApiKey().startsWith("enc:v1:"));
         assertFalse(storedAfterCreate.getEncryptedApiKey().contains("secret-token-abcdef12345"));
 
+        Map<String, Object> blockedProbe = adminSettingsService.testIntegration(created.getId());
+        assertEquals("BLOCKED", blockedProbe.get("status"));
+        assertTrue(blockedProbe.get("message").toString().contains("deployment allowlist"));
+
+        AdminSettingsService allowlistedService = new AdminSettingsService(
+                settingsRepository, integrationRepository, secretCipher, "127.0.0.1");
+        Map<String, Object> insecureProbe = allowlistedService.testIntegration(created.getId());
+        assertEquals("FAILED", insecureProbe.get("status"));
+        assertTrue(insecureProbe.get("message").toString().contains("HTTPS is required"));
+
         // Preserving credential when omitted or masked on PATCH
         UpdateIntegrationRequest omitKeyUpdate = new UpdateIntegrationRequest();
         omitKeyUpdate.setName("NetSuite ERP Updated");
@@ -170,7 +183,7 @@ public class AdminSettingsServiceTest {
         List<IntegrationConfigDto> list = adminSettingsService.getIntegrations();
         assertEquals(2, list.size());
 
-        Map<String, Object> testResult = adminSettingsService.testIntegration(created.getId());
+        Map<String, Object> testResult = allowlistedService.testIntegration(created.getId());
         assertEquals("UNREACHABLE", testResult.get("status"));
         assertEquals("FAILED", testResult.get("result"));
     }

@@ -7,6 +7,9 @@ import com.operationspilot.admin.repository.IntegrationConfigRepository;
 import com.operationspilot.admin.repository.OrganizationSettingsRepository;
 import com.operationspilot.common.exception.ResourceNotFoundException;
 import com.operationspilot.common.tenant.TenantContext;
+import com.operationspilot.common.exception.BusinessRuleViolationException;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -17,9 +20,13 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 public class AdminSettingsService {
@@ -27,14 +34,29 @@ public class AdminSettingsService {
     private final OrganizationSettingsRepository settingsRepository;
     private final IntegrationConfigRepository integrationRepository;
     private final IntegrationSecretCipher secretCipher;
+    private final Set<String> integrationProbeAllowedHosts;
 
     public AdminSettingsService(
             OrganizationSettingsRepository settingsRepository,
             IntegrationConfigRepository integrationRepository,
             IntegrationSecretCipher secretCipher) {
+        this(settingsRepository, integrationRepository, secretCipher, "");
+    }
+
+    @Autowired
+    public AdminSettingsService(
+            OrganizationSettingsRepository settingsRepository,
+            IntegrationConfigRepository integrationRepository,
+            IntegrationSecretCipher secretCipher,
+            @Value("${operationspilot.security.integration-probe-allowed-hosts:}") String allowedHosts) {
         this.settingsRepository = settingsRepository;
         this.integrationRepository = integrationRepository;
         this.secretCipher = secretCipher;
+        this.integrationProbeAllowedHosts = Arrays.stream(allowedHosts.split(","))
+                .map(String::trim)
+                .filter(host -> !host.isEmpty())
+                .map(host -> host.toLowerCase(Locale.ROOT))
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     @Transactional
@@ -167,6 +189,9 @@ public class AdminSettingsService {
             if (scheme == null || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))) {
                 throw new IllegalArgumentException("URL scheme must be http or https");
             }
+            if (uri.getHost() == null || uri.getUserInfo() != null || uri.getFragment() != null) {
+                throw new IllegalArgumentException("URL must have a host and cannot contain user info or a fragment");
+            }
         } catch (Exception ex) {
             config.setLastTestResult("FAILED");
             config = integrationRepository.save(config);
@@ -175,6 +200,20 @@ public class AdminSettingsService {
                     "status", "FAILED",
                     "result", "FAILED",
                     "message", "Invalid endpoint URL: " + ex.getMessage(),
+                    "latencyMs", 0
+            );
+        }
+
+        String host = uri.getHost().toLowerCase(Locale.ROOT);
+        if (host.endsWith(".")) host = host.substring(0, host.length() - 1);
+        if (!integrationProbeAllowedHosts.contains(host)) {
+            config.setLastTestResult("BLOCKED");
+            config = integrationRepository.save(config);
+            return Map.of(
+                    "integrationId", config.getId(),
+                    "status", "BLOCKED",
+                    "result", "BLOCKED",
+                    "message", "Integration probe host is not in the deployment allowlist.",
                     "latencyMs", 0
             );
         }
@@ -194,6 +233,19 @@ public class AdminSettingsService {
                         "latencyMs", 0
                 );
             }
+        }
+
+        if (decryptedSecret != null && !decryptedSecret.isBlank()
+                && !"https".equalsIgnoreCase(uri.getScheme())) {
+            config.setLastTestResult("FAILED");
+            config = integrationRepository.save(config);
+            return Map.of(
+                    "integrationId", config.getId(),
+                    "status", "FAILED",
+                    "result", "FAILED",
+                    "message", "HTTPS is required when an integration credential is configured.",
+                    "latencyMs", 0
+            );
         }
 
         long startMs = System.currentTimeMillis();
