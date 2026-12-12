@@ -201,11 +201,12 @@ public class DeterministicValidationService {
             }
 
             LocalDate invDate = invoice.getInvoiceDate() != null ? invoice.getInvoiceDate() : LocalDate.now();
-            LocalDate cutoff = invDate.minusDays(windowDays);
+            int effectiveWindowDays = Math.max(0, windowDays);
 
             boolean hasDuplicate = duplicates.stream()
                     .filter(d -> !d.getId().equals(invoice.getId()))
-                    .anyMatch(d -> d.getInvoiceDate() == null || !d.getInvoiceDate().isBefore(cutoff));
+                    .anyMatch(d -> d.getInvoiceDate() == null
+                            || Math.abs(java.time.temporal.ChronoUnit.DAYS.between(invDate, d.getInvoiceDate())) <= effectiveWindowDays);
 
             if (hasDuplicate) {
                 result.addEvaluation(RuleEvaluation.fail(

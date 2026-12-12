@@ -150,6 +150,34 @@ class DeterministicValidationServiceTest {
     }
 
     @Test
+    @DisplayName("Invoice dated far in the future is outside the duplicate date window")
+    void futureDatedInvoiceIsOutsideDuplicateWindow() {
+        UUID orgId = UUID.randomUUID();
+        UUID supplierId = UUID.randomUUID();
+        Supplier sup = new Supplier(orgId, "SUP-1", "Acme", null, null, null, "USD");
+        sup.setId(supplierId);
+        sup.setStatus("ACTIVE");
+        activeSupplier = sup;
+
+        Invoice current = new Invoice(orgId, "INV-FUTURE", null);
+        current.setId(UUID.randomUUID());
+        current.setSupplierId(supplierId);
+        current.setInvoiceDate(LocalDate.now());
+        current.setCurrency("USD");
+        current.setSubtotal(new BigDecimal("100.00"));
+        current.setTotalAmount(new BigDecimal("100.00"));
+
+        Invoice futureDuplicate = new Invoice(orgId, "INV-FUTURE", null);
+        futureDuplicate.setId(UUID.randomUUID());
+        futureDuplicate.setInvoiceDate(LocalDate.now().plusDays(365));
+        duplicateReturnList.add(futureDuplicate);
+
+        ValidationResult result = validationService.validateInvoice(current);
+
+        assertFalse(result.getReviewReasons().stream().anyMatch(r -> r.contains("Duplicate invoice detected")));
+    }
+
+    @Test
     @DisplayName("Due date preceding invoice issue date fails validation")
     void testDueDatePrecedingInvoiceDateFails() {
         UUID orgId = UUID.randomUUID();
