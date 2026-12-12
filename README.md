@@ -28,7 +28,7 @@ Enterprise Commerce, Warehouse Inventory & Accounts Payable Automation Platform 
 
 | Layer | Technology / Modules |
 | :--- | :--- |
-| **Backend (`backend/`)** | Java 21, Spring Boot 3.3.5, Spring Data JPA, Hibernate 6 (`ddl-auto: validate`), Flyway (`V1`–`V4`), Spring Security JWT + RBAC (`OWNER`, `ADMIN`, `OPERATOR`, `APPROVER`, `VIEWER`, `SELLER`, `CUSTOMER`), AES-256-GCM integration secret encryption, rate limiting (`RateLimitingFilter`), Micrometer + Prometheus |
+| **Backend (`backend/`)** | Java 21, Spring Boot 3.3.5, Spring Data JPA, Hibernate 6 (`ddl-auto: validate`), Flyway (`V1`–`V6`, plus a production-only repeatable seed-safety migration), Spring Security JWT + RBAC (`OWNER`, `ADMIN`, `OPERATOR`, `APPROVER`, `VIEWER`, `SELLER`, `CUSTOMER`), AES-256-GCM integration secret encryption, rate limiting (`RateLimitingFilter`), Micrometer + Prometheus |
 | **Unified Core Packages (`com.operationspilot.*`)** | `identity`, `organization`, `outbox`, `audit`, `notification`, `common` |
 | **Commerce Packages** | `catalog`, `cart`, `inventory`, `order`, `payment`, `fulfilment`, `returns`, `seller`, `reporting`, `chat` |
 | **AP & Procurement Packages** | `supplier`, `purchaseorder`, `document`, `ai`, `invoice`, `validation`, `workflow`, `approval`, `export`, `analytics`, `admin` |
@@ -66,10 +66,13 @@ cp .env.example .env
 docker compose up --build
 ```
 The Nginx frontend is served on `http://localhost:80` and proxies `/api/` traffic to `http://backend:8080/api/`. Note: Initial repository commit `5f74625` included sample development templates/seed SQL; always generate unique non-default secrets before deploying externally.
+The supplied `.env.example` selects the `postgres` development profile and V3 seeds demo accounts. For production, set `SPRING_PROFILES_ACTIVE=prod`, use TLS at the reverse proxy, and supply the required secure cookie/proxy settings; the production-only repeatable migration disables seeded commerce accounts and products.
 
 ---
 
-## Pre-Seeded Accounts (`Password123!`)
+## Local and Compose Demo Accounts (`Password123!`)
+
+These accounts are for local and default Compose development only. They are disabled by the `prod` profile migration.
 
 | Role | Email | Primary Domain Focus |
 | :--- | :--- | :--- |

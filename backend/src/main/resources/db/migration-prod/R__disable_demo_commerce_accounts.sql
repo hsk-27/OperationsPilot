@@ -1,0 +1,20 @@
+UPDATE users
+SET enabled = FALSE,
+    status = 'INACTIVE',
+    updated_at = CURRENT_TIMESTAMP
+WHERE id IN (
+    'a0000000-0000-0000-0000-000000000001',
+    'a0000000-0000-0000-0000-000000000002',
+    'a0000000-0000-0000-0000-000000000003'
+);
+
+UPDATE products
+SET active = FALSE,
+    updated_at = CURRENT_TIMESTAMP
+WHERE seller_id = 'b0000000-0000-0000-0000-000000000001';
+
+UPDATE inventory
+SET on_hand = 0,
+    reserved = 0,
+    updated_at = CURRENT_TIMESTAMP
+WHERE seller_id = 'b0000000-0000-0000-0000-000000000001';

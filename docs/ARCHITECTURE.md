@@ -34,7 +34,7 @@ OperationsPilot unifies multi-vendor commerce operations and enterprise Accounts
                       +------------------+---------------+
                                          |
                       +------------------v---------------+
-                      |   Flyway Schema (V1 – V4)          |
+                      |   Flyway Schema (V1 – V6; prod R__) |
                       |   PostgreSQL 16 / H2 (PG Mode)   |
                       +----------------------------------+
 ```

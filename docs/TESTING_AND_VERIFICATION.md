@@ -5,7 +5,7 @@ OperationsPilot validates business logic, database schema parity, concurrency sa
 ---
 
 ## 1. Backend Verification (`backend/`)
-- **Profile:** `test` (H2 PostgreSQL compatibility mode with Flyway `V1`–`V4` migrations enabled and Hibernate `ddl-auto: validate`).
+- **Profile:** `test` (H2 PostgreSQL compatibility mode with common Flyway `V1`–`V6` migrations enabled and Hibernate `ddl-auto: validate`; the production repeatable migration is separately exercised in `ProductionMigrationTest`).
 - **Execution Command:**
   ```bash
   cd backend
