@@ -176,11 +176,15 @@ public class AuthService {
             OrganizationMembership selectedMembership;
             if (request.getOrganizationId() != null) {
                 selectedMembership = memberships.stream()
-                        .filter(m -> m.getOrganizationId().equals(request.getOrganizationId()))
+                        .filter(m -> m.getOrganizationId().equals(request.getOrganizationId())
+                                && "ACTIVE".equalsIgnoreCase(m.getStatus()))
                         .findFirst()
-                        .orElseThrow(() -> new UnauthorizedException("User is not a member of the requested organization", "INVALID_ORGANIZATION"));
+                        .orElseThrow(() -> new UnauthorizedException("User is not an active member of the requested organization", "INVALID_ORGANIZATION"));
             } else {
-                selectedMembership = memberships.get(0);
+                selectedMembership = memberships.stream()
+                        .filter(m -> "ACTIVE".equalsIgnoreCase(m.getStatus()))
+                        .findFirst()
+                        .orElseThrow(() -> new UnauthorizedException("User has no active organization memberships", "NO_ORGANIZATION_MEMBERSHIP"));
             }
             effectiveRole = selectedMembership.getRole();
             org = organizationRepository.findById(selectedMembership.getOrganizationId())
@@ -219,9 +223,10 @@ public class AuthService {
 
         List<OrganizationMembership> memberships = membershipRepository.findByUserId(user.getId());
         OrganizationMembership selectedMembership = memberships.isEmpty()
-                ? membershipRepository.findAll().stream().findFirst()
+                ? membershipRepository.findAll().stream().filter(m -> "ACTIVE".equalsIgnoreCase(m.getStatus())).findFirst()
                     .orElseThrow(() -> new ApiException("No organization found", HttpStatus.INTERNAL_SERVER_ERROR, "NO_ORGANIZATION"))
-                : memberships.get(0);
+                : memberships.stream().filter(m -> "ACTIVE".equalsIgnoreCase(m.getStatus())).findFirst()
+                    .orElseThrow(() -> new UnauthorizedException("User has no active organization memberships", "NO_ORGANIZATION_MEMBERSHIP"));
 
         Organization org = organizationRepository.findById(selectedMembership.getOrganizationId())
                 .orElseThrow(() -> new ResourceNotFoundException("Organization", selectedMembership.getOrganizationId()));
@@ -269,11 +274,22 @@ public class AuthService {
         List<OrganizationMembership> memberships = membershipRepository.findByUserId(user.getId());
         Organization org = null;
         Role effectiveRole = user.getRole();
-        if (!memberships.isEmpty()) {
-            var m = memberships.get(0);
-            effectiveRole = m.getRole();
-            org = organizationRepository.findById(m.getOrganizationId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Organization", m.getOrganizationId()));
+        if (session.getOrganizationId() != null) {
+            OrganizationMembership selectedMembership = membershipRepository
+                    .findByOrganizationIdAndUserId(session.getOrganizationId(), user.getId())
+                    .filter(m -> "ACTIVE".equalsIgnoreCase(m.getStatus()))
+                    .orElseThrow(() -> new UnauthorizedException("User is no longer an active member of the selected organization", "INVALID_ORGANIZATION"));
+            effectiveRole = selectedMembership.getRole();
+            org = organizationRepository.findById(selectedMembership.getOrganizationId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Organization", selectedMembership.getOrganizationId()));
+        } else if (!memberships.isEmpty()) {
+            var activeMembership = memberships.stream()
+                    .filter(m -> "ACTIVE".equalsIgnoreCase(m.getStatus()))
+                    .findFirst()
+                    .orElseThrow(() -> new UnauthorizedException("User has no active organization memberships", "NO_ORGANIZATION_MEMBERSHIP"));
+            effectiveRole = activeMembership.getRole();
+            org = organizationRepository.findById(activeMembership.getOrganizationId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Organization", activeMembership.getOrganizationId()));
         }
 
         return buildAuthResult(user, org, effectiveRole);
@@ -300,7 +316,7 @@ public class AuthService {
         Role role = user.getRole();
         if (organizationId != null) {
             var membership = membershipRepository.findByOrganizationIdAndUserId(organizationId, userId);
-            if (membership.isPresent()) {
+            if (membership.isPresent() && "ACTIVE".equalsIgnoreCase(membership.get().getStatus())) {
                 role = membership.get().getRole();
             }
         }
@@ -316,7 +332,7 @@ public class AuthService {
 
         String hash = JwtTokenProvider.hashToken(refreshTokenRaw);
         Instant expiresAt = Instant.now().plusMillis(tokenProvider.getRefreshExpirationMs());
-        refreshTokenRepository.save(new RefreshTokenSession(user.getId(), hash, expiresAt));
+        refreshTokenRepository.save(new RefreshTokenSession(user.getId(), orgId, hash, expiresAt));
 
         AuthResponse response = new AuthResponse(
                 accessToken,

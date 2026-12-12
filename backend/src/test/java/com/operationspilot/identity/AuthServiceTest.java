@@ -48,6 +48,7 @@ class AuthServiceTest {
     private List<OrganizationMembership> foundMemberships;
     private Organization foundOrganization;
     private RefreshTokenSession foundRefreshToken;
+    private List<RefreshTokenSession> savedRefreshTokens;
     private boolean revokeAllCalled;
     private UUID revokedUserId;
 
@@ -58,6 +59,7 @@ class AuthServiceTest {
         foundOrganization = new Organization("Enterprise Logistics", "enterprise-logistics");
         foundOrganization.setId(UUID.randomUUID());
         foundRefreshToken = null;
+        savedRefreshTokens = new ArrayList<>();
         revokeAllCalled = false;
         revokedUserId = null;
 
@@ -77,6 +79,8 @@ class AuthServiceTest {
                 }
         );
 
+        Map<UUID, Organization> organizationStore = new HashMap<>();
+        organizationStore.put(foundOrganization.getId(), foundOrganization);
         organizationRepository = (OrganizationRepository) Proxy.newProxyInstance(
                 OrganizationRepository.class.getClassLoader(),
                 new Class<?>[]{OrganizationRepository.class},
@@ -86,13 +90,14 @@ class AuthServiceTest {
                         Organization org = (Organization) args[0];
                         if (org.getId() == null) org.setId(UUID.randomUUID());
                         foundOrganization = org;
+                        organizationStore.put(org.getId(), org);
                         return org;
                     }
                     if ("findAll".equals(method.getName())) {
                         return foundOrganization != null ? List.of(foundOrganization) : Collections.emptyList();
                     }
                     if ("findById".equals(method.getName())) {
-                        return Optional.ofNullable(foundOrganization);
+                        return Optional.ofNullable(organizationStore.get(args[0]));
                     }
                     return null;
                 }
@@ -104,6 +109,11 @@ class AuthServiceTest {
                 (proxy, method, args) -> {
                     if ("save".equals(method.getName())) return args[0];
                     if ("findByUserId".equals(method.getName())) return foundMemberships;
+                    if ("findByOrganizationIdAndUserId".equals(method.getName())) {
+                        return foundMemberships.stream()
+                                .filter(m -> m.getOrganizationId().equals(args[0]) && m.getUserId().equals(args[1]))
+                                .findFirst();
+                    }
                     return null;
                 }
         );
@@ -114,6 +124,12 @@ class AuthServiceTest {
                 (proxy, method, args) -> {
                     if ("findByTokenHash".equals(method.getName()) || "findByTokenHashForUpdate".equals(method.getName())) {
                         return Optional.ofNullable(foundRefreshToken);
+                    }
+                    if ("save".equals(method.getName())) {
+                        RefreshTokenSession session = (RefreshTokenSession) args[0];
+                        if (session.getId() == null) session.setId(UUID.randomUUID());
+                        savedRefreshTokens.add(session);
+                        return session;
                     }
                     if ("revokeAllByUserId".equals(method.getName())) {
                         revokeAllCalled = true;
@@ -206,6 +222,37 @@ class AuthServiceTest {
 
         assertNotNull(result.getResponse().getAccessToken());
         assertEquals(Role.OWNER, result.getResponse().getUser().getRole());
+    }
+
+    @Test
+    @DisplayName("Refresh keeps the organization selected at login")
+    void refreshPreservesSelectedOrganization() {
+        UUID userId = UUID.randomUUID();
+        User user = new User("multi@example.com", "encoded_Password123!", "Multi Org", "User");
+        user.setId(userId);
+        foundUser = user;
+        UUID firstOrganizationId = foundOrganization.getId();
+
+        Organization secondOrganization = new Organization("Second Workspace", "second-workspace");
+        secondOrganization.setId(UUID.randomUUID());
+        organizationRepository.save(secondOrganization);
+        foundMemberships = List.of(
+                new OrganizationMembership(firstOrganizationId, userId, Role.OWNER),
+                new OrganizationMembership(secondOrganization.getId(), userId, Role.OPERATOR)
+        );
+
+        LoginRequest request = new LoginRequest("multi@example.com", "Password123!");
+        request.setOrganizationId(secondOrganization.getId());
+        AuthService.AuthResult loginResult = authService.login(request);
+        RefreshTokenSession issuedSession = savedRefreshTokens.getLast();
+        assertEquals(secondOrganization.getId(), issuedSession.getOrganizationId());
+
+        foundRefreshToken = issuedSession;
+        AuthService.AuthResult refreshResult = authService.refreshToken(loginResult.getRefreshTokenRaw());
+
+        assertEquals(secondOrganization.getId(), refreshResult.getResponse().getOrganization().getId());
+        assertEquals(Role.OPERATOR, refreshResult.getResponse().getUser().getRole());
+        assertEquals(secondOrganization.getId(), savedRefreshTokens.getLast().getOrganizationId());
     }
 
     @Test
