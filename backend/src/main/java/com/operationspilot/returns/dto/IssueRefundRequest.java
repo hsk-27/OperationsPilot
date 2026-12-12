@@ -16,5 +16,12 @@ public record IssueRefundRequest(
         BigDecimal amount,
 
         @NotBlank(message = "Reason is required")
-        String reason
-) {}
+        String reason,
+
+        @NotNull(message = "Return request ID is required")
+        UUID returnRequestId
+) {
+    public IssueRefundRequest(UUID orderId, BigDecimal amount, String reason) {
+        this(orderId, amount, reason, null);
+    }
+}

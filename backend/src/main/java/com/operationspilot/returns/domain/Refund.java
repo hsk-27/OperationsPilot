@@ -23,6 +23,10 @@ public class Refund {
     @JoinColumn(name = "payment_id", nullable = false)
     private Payment payment;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "return_request_id")
+    private ReturnRequest returnRequest;
+
     @Column(nullable = false, precision = 15, scale = 2)
     private BigDecimal amount;
 
@@ -48,9 +52,15 @@ public class Refund {
     }
 
     public Refund(UUID id, Order order, Payment payment, BigDecimal amount, String currency, String reason, String providerRefundId) {
+        this(id, order, payment, null, amount, currency, reason, providerRefundId);
+    }
+
+    public Refund(UUID id, Order order, Payment payment, ReturnRequest returnRequest, BigDecimal amount,
+                  String currency, String reason, String providerRefundId) {
         this.id = id != null ? id : UUID.randomUUID();
         this.order = order;
         this.payment = payment;
+        this.returnRequest = returnRequest;
         this.amount = amount;
         this.currency = currency != null ? currency.toUpperCase() : "USD";
         this.reason = reason;
@@ -70,6 +80,10 @@ public class Refund {
 
     public Payment getPayment() {
         return payment;
+    }
+
+    public ReturnRequest getReturnRequest() {
+        return returnRequest;
     }
 
     public BigDecimal getAmount() {

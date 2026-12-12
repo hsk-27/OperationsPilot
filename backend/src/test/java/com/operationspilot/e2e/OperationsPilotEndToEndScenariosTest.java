@@ -570,6 +570,7 @@ public class OperationsPilotEndToEndScenariosTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
                                 "orderId", orderId,
+                                "returnRequestId", returnId,
                                 "amount", 400.00,
                                 "reason", "Restocked full return"
                         ))))

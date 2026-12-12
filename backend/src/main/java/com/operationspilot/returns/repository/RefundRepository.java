@@ -13,4 +13,10 @@ import java.util.UUID;
 public interface RefundRepository extends JpaRepository<Refund, UUID> {
     @Query("SELECT COALESCE(SUM(r.amount), 0) FROM Refund r WHERE r.order.id = :orderId AND r.status = 'COMPLETED'")
     BigDecimal calculateTotalRefundedAmount(@Param("orderId") UUID orderId);
+
+    @Query("SELECT COALESCE(SUM(r.amount), 0) FROM Refund r WHERE r.returnRequest.id = :returnRequestId AND r.status = 'COMPLETED'")
+    BigDecimal calculateTotalRefundedAmountForReturn(@Param("returnRequestId") UUID returnRequestId);
+
+    @Query("SELECT COALESCE(SUM(r.amount), 0) FROM Refund r WHERE r.order.id = :orderId AND r.returnRequest IS NULL AND r.status = 'COMPLETED'")
+    BigDecimal calculateUnallocatedRefundedAmount(@Param("orderId") UUID orderId);
 }

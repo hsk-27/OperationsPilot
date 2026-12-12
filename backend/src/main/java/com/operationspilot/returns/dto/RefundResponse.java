@@ -9,6 +9,7 @@ import java.util.UUID;
 public record RefundResponse(
         UUID id,
         UUID orderId,
+        UUID returnRequestId,
         UUID paymentId,
         BigDecimal amount,
         String currency,
@@ -21,6 +22,7 @@ public record RefundResponse(
         return new RefundResponse(
                 refund.getId(),
                 refund.getOrder().getId(),
+                refund.getReturnRequest() != null ? refund.getReturnRequest().getId() : null,
                 refund.getPayment().getId(),
                 refund.getAmount(),
                 refund.getCurrency(),

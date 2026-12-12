@@ -119,12 +119,49 @@ class ReturnsAndRefundsServiceTest {
     }
 
     @Test
+    @DisplayName("Multi-seller orders create independent seller-scoped returns")
+    void multiSellerReturnsAreScopedToSelectedSeller() {
+        User secondSellerUser = new User(UUID.randomUUID(), "second@stockflow.com", "hash", "Second", Role.SELLER);
+        Seller secondSeller = new Seller(UUID.randomUUID(), secondSellerUser, "SecondStore", "second@stockflow.com", SellerStatus.ACTIVE);
+        deliveredOrder.addItem(new OrderItem(UUID.randomUUID(), deliveredOrder, secondSeller, UUID.randomUUID(), "SKU-SECOND", "Second item",
+                BigDecimal.TEN, 1, BigDecimal.ZERO, "USD"));
+        when(orderRepository.findByIdWithLock(deliveredOrder.getId())).thenReturn(Optional.of(deliveredOrder));
+        when(returnRepository.findByOrderId(deliveredOrder.getId())).thenReturn(List.of(), List.of());
+        when(returnRepository.save(any(ReturnRequest.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var first = service.requestReturn(new CreateReturnRequest(deliveredOrder.getId(), "Damaged one", seller.getId()), customer);
+        var second = service.requestReturn(new CreateReturnRequest(deliveredOrder.getId(), "Damaged two", secondSeller.getId()), customer);
+
+        assertThat(first.sellerId()).isEqualTo(seller.getId());
+        assertThat(first.sellerSubtotal()).isEqualByComparingTo("100.00");
+        assertThat(first.multiSellerOrder()).isTrue();
+        assertThat(second.sellerId()).isEqualTo(secondSeller.getId());
+        assertThat(second.sellerSubtotal()).isEqualByComparingTo("10.00");
+        verify(outboxService, times(2)).publishEvent(eq("RETURN_REQUESTED"), eq("ReturnRequest"), any(), any());
+    }
+
+    @Test
+    @DisplayName("Multi-seller return request requires an explicit store selection")
+    void multiSellerReturnRequiresSellerSelection() {
+        User secondSellerUser = new User(UUID.randomUUID(), "second@stockflow.com", "hash", "Second", Role.SELLER);
+        Seller secondSeller = new Seller(UUID.randomUUID(), secondSellerUser, "SecondStore", "second@stockflow.com", SellerStatus.ACTIVE);
+        deliveredOrder.addItem(new OrderItem(UUID.randomUUID(), deliveredOrder, secondSeller, UUID.randomUUID(), "SKU-SECOND", "Second item",
+                BigDecimal.TEN, 1, BigDecimal.ZERO, "USD"));
+        when(orderRepository.findByIdWithLock(deliveredOrder.getId())).thenReturn(Optional.of(deliveredOrder));
+
+        assertThatThrownBy(() -> service.requestReturn(new CreateReturnRequest(deliveredOrder.getId(), "Damaged"), customer))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("Select which seller");
+        verifyNoInteractions(outboxService);
+    }
+
+    @Test
     @DisplayName("Restock Policy: RESTOCK decision triggers inventory restock; SCRAP does not")
     void shouldFollowRestockDecisionPolicy() {
         ReturnRequest returnReq = new ReturnRequest(UUID.randomUUID(), deliveredOrder, customer, seller, "Defect");
         returnReq.approve();
 
-        when(returnRepository.findById(returnReq.getId())).thenReturn(Optional.of(returnReq));
+        when(returnRepository.findByIdForUpdate(returnReq.getId())).thenReturn(Optional.of(returnReq));
 
         // 1. Receive with RESTOCK
         ReceiveReturnRequest restockRequest = new ReceiveReturnRequest(RestockDecision.RESTOCK);
@@ -142,13 +179,18 @@ class ReturnsAndRefundsServiceTest {
     @Test
     @DisplayName("Financial Invariant: Refund amount cannot exceed remaining refundable balance")
     void shouldRejectRefundExceedingOrderBalance() {
+        ReturnRequest returnReq = new ReturnRequest(UUID.randomUUID(), deliveredOrder, customer, seller, "Return");
+        returnReq.approve();
+        returnReq.receive(RestockDecision.RESTOCK);
         when(orderRepository.findById(deliveredOrder.getId())).thenReturn(Optional.of(deliveredOrder));
+        when(returnRepository.findByIdForUpdate(returnReq.getId())).thenReturn(Optional.of(returnReq));
         when(sellerRepository.findByUserId(sellerUser.getId())).thenReturn(Optional.of(seller));
         when(paymentRepository.findByOrderId(deliveredOrder.getId())).thenReturn(List.of(payment));
         when(refundRepository.calculateTotalRefundedAmount(deliveredOrder.getId())).thenReturn(BigDecimal.valueOf(80)); // 80 already refunded
+        when(refundRepository.calculateUnallocatedRefundedAmount(deliveredOrder.getId())).thenReturn(BigDecimal.ZERO);
 
         // Attempting to refund $30 when only $20 remains on a $100 order!
-        IssueRefundRequest request = new IssueRefundRequest(deliveredOrder.getId(), BigDecimal.valueOf(30), "Overcharge");
+        IssueRefundRequest request = new IssueRefundRequest(deliveredOrder.getId(), BigDecimal.valueOf(30), "Overcharge", returnReq.getId());
 
         assertThatThrownBy(() -> service.issueRefund(request, sellerUser, false))
                 .isInstanceOf(BusinessRuleViolationException.class)
@@ -158,17 +200,24 @@ class ReturnsAndRefundsServiceTest {
     @Test
     @DisplayName("Should successfully issue refund within refundable balance")
     void shouldIssueRefundWithinBalance() {
+        ReturnRequest returnReq = new ReturnRequest(UUID.randomUUID(), deliveredOrder, customer, seller, "Return");
+        returnReq.approve();
+        returnReq.receive(RestockDecision.RESTOCK);
         when(orderRepository.findById(deliveredOrder.getId())).thenReturn(Optional.of(deliveredOrder));
+        when(returnRepository.findByIdForUpdate(returnReq.getId())).thenReturn(Optional.of(returnReq));
         when(sellerRepository.findByUserId(sellerUser.getId())).thenReturn(Optional.of(seller));
         when(paymentRepository.findByOrderId(deliveredOrder.getId())).thenReturn(List.of(payment));
         when(refundRepository.calculateTotalRefundedAmount(deliveredOrder.getId())).thenReturn(BigDecimal.ZERO);
+        when(refundRepository.calculateUnallocatedRefundedAmount(deliveredOrder.getId())).thenReturn(BigDecimal.ZERO);
+        when(refundRepository.calculateTotalRefundedAmountForReturn(returnReq.getId())).thenReturn(BigDecimal.ZERO);
         when(paymentProvider.initiateRefund(any())).thenReturn(RefundResult.success("REFUND-EXT-1"));
         when(refundRepository.save(any(Refund.class))).thenAnswer(i -> i.getArgument(0));
 
-        IssueRefundRequest request = new IssueRefundRequest(deliveredOrder.getId(), BigDecimal.valueOf(50), "Goodwill");
+        IssueRefundRequest request = new IssueRefundRequest(deliveredOrder.getId(), BigDecimal.valueOf(50), "Goodwill", returnReq.getId());
         RefundResponse response = service.issueRefund(request, sellerUser, false);
 
         assertThat(response.amount()).isEqualByComparingTo("50.00");
+        assertThat(response.returnRequestId()).isEqualTo(returnReq.getId());
         assertThat(response.providerRefundId()).isEqualTo("REFUND-EXT-1");
         verify(outboxService).publishEvent(eq("REFUND_COMPLETED"), eq("Refund"), any(), any());
     }
@@ -180,13 +229,64 @@ class ReturnsAndRefundsServiceTest {
         Seller otherSeller = new Seller(UUID.randomUUID(), otherSellerUser, "OtherStore", "other@stockflow.com", SellerStatus.ACTIVE);
 
         when(orderRepository.findById(deliveredOrder.getId())).thenReturn(Optional.of(deliveredOrder));
+        ReturnRequest returnReq = new ReturnRequest(UUID.randomUUID(), deliveredOrder, customer, seller, "Return");
+        returnReq.approve();
+        returnReq.receive(RestockDecision.RESTOCK);
+        when(returnRepository.findByIdForUpdate(returnReq.getId())).thenReturn(Optional.of(returnReq));
         when(sellerRepository.findByUserId(otherSellerUser.getId())).thenReturn(Optional.of(otherSeller));
 
-        IssueRefundRequest request = new IssueRefundRequest(deliveredOrder.getId(), BigDecimal.valueOf(25), "Unauthorized");
+        IssueRefundRequest request = new IssueRefundRequest(deliveredOrder.getId(), BigDecimal.valueOf(25), "Unauthorized", returnReq.getId());
 
         assertThatThrownBy(() -> service.issueRefund(request, otherSellerUser, false))
                 .isInstanceOf(UnauthorizedException.class)
                 .hasMessageContaining("another seller's order");
+        verifyNoInteractions(paymentProvider);
+    }
+
+    @Test
+    @DisplayName("Seller cannot issue an order-wide refund on a multi-seller order")
+    void sellerRefundIsRejectedForMultiSellerOrder() {
+        User secondUser = new User(UUID.randomUUID(), "second@stockflow.com", "hash", "Second", Role.SELLER);
+        Seller secondSeller = new Seller(UUID.randomUUID(), secondUser, "SecondStore", "second@stockflow.com", SellerStatus.ACTIVE);
+        deliveredOrder.addItem(new OrderItem(UUID.randomUUID(), deliveredOrder, secondSeller, UUID.randomUUID(), "SKU-2", "Second item",
+                BigDecimal.TEN, 1, BigDecimal.ZERO, "USD"));
+        ReturnRequest returnReq = new ReturnRequest(UUID.randomUUID(), deliveredOrder, customer, seller, "Return");
+        returnReq.approve();
+        returnReq.receive(RestockDecision.RESTOCK);
+        when(orderRepository.findByIdWithLock(deliveredOrder.getId())).thenReturn(Optional.of(deliveredOrder));
+        when(returnRepository.findByIdForUpdate(returnReq.getId())).thenReturn(Optional.of(returnReq));
+        when(sellerRepository.findByUserId(sellerUser.getId())).thenReturn(Optional.of(seller));
+
+        IssueRefundRequest request = new IssueRefundRequest(deliveredOrder.getId(), BigDecimal.valueOf(10), "Refund", returnReq.getId());
+        assertThatThrownBy(() -> service.issueRefund(request, sellerUser, false))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("multi-seller orders");
+        verifyNoInteractions(paymentProvider);
+    }
+
+    @Test
+    @DisplayName("Admin refund cannot exceed the selected seller's return subtotal")
+    void adminRefundIsCappedAtSellerReturnSubtotal() {
+        User secondUser = new User(UUID.randomUUID(), "second@stockflow.com", "hash", "Second", Role.SELLER);
+        Seller secondSeller = new Seller(UUID.randomUUID(), secondUser, "SecondStore", "second@stockflow.com", SellerStatus.ACTIVE);
+        deliveredOrder.addItem(new OrderItem(UUID.randomUUID(), deliveredOrder, secondSeller, UUID.randomUUID(), "SKU-2", "Second item",
+                BigDecimal.TEN, 1, BigDecimal.ZERO, "USD"));
+        ReturnRequest returnReq = new ReturnRequest(UUID.randomUUID(), deliveredOrder, customer, secondSeller, "Return second seller item");
+        returnReq.approve();
+        returnReq.receive(RestockDecision.RESTOCK);
+        User admin = new User(UUID.randomUUID(), "admin@stockflow.com", "hash", "Admin", Role.ADMIN);
+
+        when(orderRepository.findByIdWithLock(deliveredOrder.getId())).thenReturn(Optional.of(deliveredOrder));
+        when(returnRepository.findByIdForUpdate(returnReq.getId())).thenReturn(Optional.of(returnReq));
+        when(paymentRepository.findByOrderId(deliveredOrder.getId())).thenReturn(List.of(payment));
+        when(refundRepository.calculateTotalRefundedAmount(deliveredOrder.getId())).thenReturn(BigDecimal.ZERO);
+        when(refundRepository.calculateUnallocatedRefundedAmount(deliveredOrder.getId())).thenReturn(BigDecimal.ZERO);
+        when(refundRepository.calculateTotalRefundedAmountForReturn(returnReq.getId())).thenReturn(BigDecimal.ZERO);
+
+        IssueRefundRequest request = new IssueRefundRequest(deliveredOrder.getId(), BigDecimal.valueOf(11), "Over seller subtotal", returnReq.getId());
+        assertThatThrownBy(() -> service.issueRefund(request, admin, true))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("exceeds the remaining refundable amount for this return");
         verifyNoInteractions(paymentProvider);
     }
 
@@ -199,13 +299,15 @@ class ReturnsAndRefundsServiceTest {
         returnReq.receive(RestockDecision.RESTOCK);
 
         when(orderRepository.findById(deliveredOrder.getId())).thenReturn(Optional.of(deliveredOrder));
+        when(returnRepository.findByIdForUpdate(returnReq.getId())).thenReturn(Optional.of(returnReq));
         when(paymentRepository.findByOrderId(deliveredOrder.getId())).thenReturn(List.of(payment));
         when(refundRepository.calculateTotalRefundedAmount(deliveredOrder.getId())).thenReturn(BigDecimal.ZERO);
+        when(refundRepository.calculateUnallocatedRefundedAmount(deliveredOrder.getId())).thenReturn(BigDecimal.ZERO);
+        when(refundRepository.calculateTotalRefundedAmountForReturn(returnReq.getId())).thenReturn(BigDecimal.ZERO);
         when(paymentProvider.initiateRefund(any())).thenReturn(RefundResult.success("REFUND-FULL-1"));
         when(refundRepository.save(any(Refund.class))).thenAnswer(i -> i.getArgument(0));
-        when(returnRepository.findByOrderId(deliveredOrder.getId())).thenReturn(List.of(returnReq));
 
-        IssueRefundRequest request = new IssueRefundRequest(deliveredOrder.getId(), BigDecimal.valueOf(100), "Full refund");
+        IssueRefundRequest request = new IssueRefundRequest(deliveredOrder.getId(), BigDecimal.valueOf(100), "Full refund", returnReq.getId());
         RefundResponse response = service.issueRefund(request, admin, true);
 
         assertThat(response.amount()).isEqualByComparingTo("100.00");
@@ -220,7 +322,7 @@ class ReturnsAndRefundsServiceTest {
     @DisplayName("Should persist and propagate seller comments in RETURN_DECIDED outbox event")
     void shouldIncludeCommentsInDecideReturnOutboxEvent() {
         ReturnRequest returnReq = new ReturnRequest(UUID.randomUUID(), deliveredOrder, customer, seller, "Broken");
-        when(returnRepository.findById(returnReq.getId())).thenReturn(Optional.of(returnReq));
+        when(returnRepository.findByIdForUpdate(returnReq.getId())).thenReturn(Optional.of(returnReq));
 
         var response = service.decideReturn(returnReq.getId(), new ReturnDecisionRequest(true, "Approved defect claim"), sellerUser);
 

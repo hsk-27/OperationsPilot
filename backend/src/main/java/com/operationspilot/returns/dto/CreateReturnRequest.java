@@ -10,5 +10,11 @@ public record CreateReturnRequest(
         UUID orderId,
 
         @NotBlank(message = "Return reason is required")
-        String reason
-) {}
+        String reason,
+
+        UUID sellerId
+) {
+    public CreateReturnRequest(UUID orderId, String reason) {
+        this(orderId, reason, null);
+    }
+}

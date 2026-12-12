@@ -33,6 +33,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -71,7 +72,8 @@ public class ReturnsAndRefundsService {
 
     @Transactional
     public ReturnResponse requestReturn(CreateReturnRequest request, User customer) {
-        Order order = orderRepository.findById(request.orderId())
+        Order order = orderRepository.findByIdWithLock(request.orderId())
+                .or(() -> orderRepository.findById(request.orderId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found: " + request.orderId()));
 
         if (!order.getCustomer().getId().equals(customer.getId())) {
@@ -86,20 +88,33 @@ public class ReturnsAndRefundsService {
             throw new BusinessRuleViolationException("Order has no items eligible for return");
         }
 
-        boolean hasActiveReturn = returnRepository.findByOrderId(order.getId()).stream()
-                .anyMatch(r -> r.getStatus() == ReturnStatus.REQUESTED || r.getStatus() == ReturnStatus.APPROVED);
-        if (hasActiveReturn) {
-            throw new BusinessRuleViolationException("An active return request already exists for this order");
+        Map<UUID, Seller> sellersById = new LinkedHashMap<>();
+        for (OrderItem item : order.getItems()) {
+            sellersById.putIfAbsent(item.getSeller().getId(), item.getSeller());
         }
 
-        // Pick primary seller from items
-        Seller primarySeller = order.getItems().get(0).getSeller();
+        UUID requestedSellerId = request.sellerId();
+        if (requestedSellerId == null && sellersById.size() > 1) {
+            throw new BusinessRuleViolationException("Select which seller's items this return covers");
+        }
+        if (requestedSellerId == null) requestedSellerId = sellersById.keySet().iterator().next();
+        Seller returnSeller = sellersById.get(requestedSellerId);
+        if (returnSeller == null) {
+            throw new BusinessRuleViolationException("The selected seller has no items in this order");
+        }
+
+        boolean returnAlreadyExists = returnRepository.findByOrderId(order.getId()).stream()
+                .filter(existing -> existing.getSeller().getId().equals(returnSeller.getId()))
+                .anyMatch(existing -> existing.getStatus() != ReturnStatus.REJECTED);
+        if (returnAlreadyExists) {
+            throw new BusinessRuleViolationException("A return request already exists for this seller's items in the order");
+        }
 
         ReturnRequest returnReq = new ReturnRequest(
                 UUID.randomUUID(),
                 order,
                 customer,
-                primarySeller,
+                returnSeller,
                 request.reason().trim()
         );
         returnReq = returnRepository.save(returnReq);
@@ -117,7 +132,7 @@ public class ReturnsAndRefundsService {
 
     @Transactional
     public ReturnResponse decideReturn(UUID returnId, ReturnDecisionRequest request, User sellerUser) {
-        ReturnRequest returnReq = returnRepository.findById(returnId)
+        ReturnRequest returnReq = returnRepository.findByIdForUpdate(returnId)
                 .orElseThrow(() -> new ResourceNotFoundException("Return request not found: " + returnId));
 
         validateSellerOwnership(returnReq.getSeller(), sellerUser);
@@ -153,7 +168,7 @@ public class ReturnsAndRefundsService {
 
     @Transactional
     public ReturnResponse receiveReturn(UUID returnId, ReceiveReturnRequest request, User sellerUser) {
-        ReturnRequest returnReq = returnRepository.findById(returnId)
+        ReturnRequest returnReq = returnRepository.findByIdForUpdate(returnId)
                 .orElseThrow(() -> new ResourceNotFoundException("Return request not found: " + returnId));
 
         validateSellerOwnership(returnReq.getSeller(), sellerUser);
@@ -188,8 +203,21 @@ public class ReturnsAndRefundsService {
 
     @Transactional
     public RefundResponse issueRefund(IssueRefundRequest request, User actor, boolean isAdmin) {
-        Order order = orderRepository.findById(request.orderId())
+        Order order = orderRepository.findByIdWithLock(request.orderId())
+                .or(() -> orderRepository.findById(request.orderId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found: " + request.orderId()));
+
+        if (request.returnRequestId() == null) {
+            throw new BusinessRuleViolationException("Refunds must be associated with a received return request");
+        }
+        ReturnRequest returnReq = returnRepository.findByIdForUpdate(request.returnRequestId())
+                .orElseThrow(() -> new ResourceNotFoundException("Return request not found: " + request.returnRequestId()));
+        if (!returnReq.getOrder().getId().equals(order.getId())) {
+            throw new BusinessRuleViolationException("Return request does not belong to the specified order");
+        }
+        if (returnReq.getStatus() != ReturnStatus.RECEIVED) {
+            throw new BusinessRuleViolationException("A refund can only be issued for a received return");
+        }
 
         // Enforce seller ownership for non-admin actors (BOLA defense)
         if (!isAdmin) {
@@ -199,6 +227,17 @@ public class ReturnsAndRefundsService {
                     .anyMatch(item -> item.getSeller().getId().equals(actorSeller.getId()));
             if (!sellerIsParticipant) {
                 throw new UnauthorizedException("You are not authorized to issue a refund for another seller's order");
+            }
+            long sellerCount = order.getItems().stream()
+                    .map(item -> item.getSeller().getId())
+                    .distinct()
+                    .count();
+            if (sellerCount > 1) {
+                throw new BusinessRuleViolationException(
+                        "Seller-issued refunds are unavailable for multi-seller orders; an administrator must issue the refund");
+            }
+            if (!returnReq.getSeller().getId().equals(actorSeller.getId())) {
+                throw new UnauthorizedException("You are not authorized to refund another seller's return");
             }
         }
 
@@ -211,7 +250,13 @@ public class ReturnsAndRefundsService {
         }
         Payment payment = succeededPayments.getFirst();
 
-        // Financial invariant: Total refunded cannot exceed order amount
+        BigDecimal unallocatedRefunds = refundRepository.calculateUnallocatedRefundedAmount(order.getId());
+        if (unallocatedRefunds.compareTo(BigDecimal.ZERO) > 0) {
+            throw new BusinessRuleViolationException(
+                    "Existing refunds are not linked to a return and require reconciliation before another refund");
+        }
+
+        // Financial invariants: neither the order nor this seller's return can be over-refunded.
         BigDecimal totalRefunded = refundRepository.calculateTotalRefundedAmount(order.getId());
         Money orderTotal = Money.of(order.getTotalAmount(), order.getCurrency());
         Money alreadyRefunded = Money.of(totalRefunded, order.getCurrency());
@@ -221,6 +266,19 @@ public class ReturnsAndRefundsService {
         if (requestedRefund.isGreaterThan(remainingRefundable)) {
             throw new BusinessRuleViolationException(
                     "Refund amount (" + request.amount() + ") exceeds remaining refundable balance (" + remainingRefundable.amount() + ")");
+        }
+
+        BigDecimal sellerSubtotal = order.getItems().stream()
+                .filter(item -> item.getSeller().getId().equals(returnReq.getSeller().getId()))
+                .map(item -> item.getSubtotal() != null ? item.getSubtotal() : BigDecimal.ZERO)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal refundedForReturn = refundRepository.calculateTotalRefundedAmountForReturn(returnReq.getId());
+        Money remainingForReturn = Money.of(sellerSubtotal, order.getCurrency())
+                .subtract(Money.of(refundedForReturn, order.getCurrency()));
+        if (requestedRefund.isGreaterThan(remainingForReturn)) {
+            throw new BusinessRuleViolationException(
+                    "Refund amount (" + request.amount() + ") exceeds the remaining refundable amount for this return ("
+                            + remainingForReturn.amount() + ")");
         }
 
         // Invoke payment gateway refund
@@ -241,6 +299,7 @@ public class ReturnsAndRefundsService {
                 UUID.randomUUID(),
                 order,
                 payment,
+                returnReq,
                 request.amount(),
                 order.getCurrency(),
                 request.reason().trim(),
@@ -248,7 +307,13 @@ public class ReturnsAndRefundsService {
         );
         refund = refundRepository.save(refund);
 
-        // If fully refunded, transition order to REFUNDED, mark payment REFUNDED, and complete RECEIVED returns
+        BigDecimal newReturnRefunded = refundedForReturn.add(request.amount());
+        if (newReturnRefunded.compareTo(sellerSubtotal) >= 0) {
+            returnReq.complete();
+            returnRepository.save(returnReq);
+        }
+
+        // Transition the order only when every order-level refundable amount is accounted for.
         BigDecimal newTotalRefunded = totalRefunded.add(request.amount());
         if (newTotalRefunded.compareTo(order.getTotalAmount()) >= 0) {
             order.transitionTo(OrderStatus.REFUNDED);
@@ -257,20 +322,14 @@ public class ReturnsAndRefundsService {
             payment.markRefunded();
             paymentRepository.save(payment);
 
-            List<ReturnRequest> orderReturns = returnRepository.findByOrderId(order.getId());
-            for (ReturnRequest rr : orderReturns) {
-                if (rr.getStatus() == ReturnStatus.RECEIVED) {
-                    rr.complete();
-                    returnRepository.save(rr);
-                }
-            }
         }
 
         outboxService.publishEvent(
                 "REFUND_COMPLETED",
                 "Refund",
                 refund.getId().toString(),
-                Map.of("orderId", order.getId(), "amount", refund.getAmount(), "refundId", refund.getId())
+                Map.of("orderId", order.getId(), "returnRequestId", returnReq.getId(),
+                        "amount", refund.getAmount(), "refundId", refund.getId())
         );
 
         log.info("Issued refund {} for order {}: amount {} {} by {}",

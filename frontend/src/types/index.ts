@@ -424,13 +424,13 @@ export interface Cart {
 
 export type OrderStatus =
   | 'PENDING_PAYMENT'
-  | 'PAYMENT_FAILED'
   | 'CONFIRMED'
+  | 'PROCESSING'
   | 'SHIPPED'
   | 'DELIVERED'
-  | 'RETURN_REQUESTED'
-  | 'REFUNDED'
-  | 'CANCELLED';
+  | 'CANCELLED'
+  | 'EXPIRED'
+  | 'REFUNDED';
 
 export interface OrderItem {
   id: string;
@@ -477,8 +477,11 @@ export interface ReturnRequest {
   orderId: string;
   customerId: string;
   sellerId: string;
+  storeName: string;
+  sellerSubtotal: number;
+  multiSellerOrder: boolean;
   reason: string;
-  status: 'REQUESTED' | 'APPROVED' | 'REJECTED' | 'RECEIVED' | 'REFUNDED';
+  status: 'REQUESTED' | 'APPROVED' | 'REJECTED' | 'RECEIVED' | 'COMPLETED';
   restockDecision?: 'RESTOCK' | 'QUARANTINE' | 'SCRAP';
   createdAt: string;
   updatedAt: string;

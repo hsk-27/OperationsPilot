@@ -204,7 +204,7 @@ class EndToEndCommerceWorkflowTest {
                 UUID.randomUUID(), order, customer, seller, "Too large for office space"
         );
         returnReq.approve();
-        when(returnRepository.findById(returnReq.getId())).thenReturn(Optional.of(returnReq));
+        when(returnRepository.findByIdForUpdate(returnReq.getId())).thenReturn(Optional.of(returnReq));
 
         when(inventoryRepository.findBySkuWithLock(sku)).thenReturn(Optional.of(inventory));
 
@@ -218,9 +218,12 @@ class EndToEndCommerceWorkflowTest {
         // 6. Refund Issuance
         when(paymentRepository.findByOrderId(order.getId())).thenReturn(List.of(payment));
         when(refundRepository.calculateTotalRefundedAmount(order.getId())).thenReturn(BigDecimal.ZERO);
+        when(refundRepository.calculateUnallocatedRefundedAmount(order.getId())).thenReturn(BigDecimal.ZERO);
+        when(refundRepository.calculateTotalRefundedAmountForReturn(returnReq.getId())).thenReturn(BigDecimal.ZERO);
         when(refundRepository.save(any())).thenAnswer(i -> i.getArgument(0));
 
-        IssueRefundRequest refundRequest = new IssueRefundRequest(order.getId(), BigDecimal.valueOf(500), "Returned in pristine condition");
+        IssueRefundRequest refundRequest = new IssueRefundRequest(order.getId(), BigDecimal.valueOf(500),
+                "Returned in pristine condition", returnReq.getId());
         RefundResponse refundResponse = returnsAndRefundsService.issueRefund(refundRequest, sellerUser, false);
 
         assertThat(refundResponse.amount()).isEqualByComparingTo("500.00");
