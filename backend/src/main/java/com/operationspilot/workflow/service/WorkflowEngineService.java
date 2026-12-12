@@ -40,7 +40,6 @@ public class WorkflowEngineService {
     private final WorkflowVersionRepository versionRepository;
     private final WorkflowExecutionRepository executionRepository;
     private final WorkflowNodeExecutionRepository nodeExecutionRepository;
-    private final WorkflowJobRepository jobRepository;
     private final InvoiceRepository invoiceRepository;
     private final NodeExecutorRegistry executorRegistry;
     private final WorkflowValidationService validationService;
@@ -56,7 +55,6 @@ public class WorkflowEngineService {
             WorkflowVersionRepository versionRepository,
             WorkflowExecutionRepository executionRepository,
             WorkflowNodeExecutionRepository nodeExecutionRepository,
-            WorkflowJobRepository jobRepository,
             InvoiceRepository invoiceRepository,
             NodeExecutorRegistry executorRegistry,
             WorkflowValidationService validationService,
@@ -66,7 +64,6 @@ public class WorkflowEngineService {
         this.versionRepository = versionRepository;
         this.executionRepository = executionRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
-        this.jobRepository = jobRepository;
         this.invoiceRepository = invoiceRepository;
         this.executorRegistry = executorRegistry;
         this.validationService = validationService;

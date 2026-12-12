@@ -372,9 +372,6 @@ public class EndToEndOperationalPipelineTest {
                 }
         );
 
-        WorkflowJobRepository jobRepo = (WorkflowJobRepository) Proxy.newProxyInstance(
-                WorkflowJobRepository.class.getClassLoader(), new Class<?>[]{WorkflowJobRepository.class}, (p, m, a) -> null);
-
         // 10. AI Extraction Provider Mock
         com.operationspilot.ai.repository.AiInvocationRepository aiInvocationRepo = (com.operationspilot.ai.repository.AiInvocationRepository) Proxy.newProxyInstance(
                 com.operationspilot.ai.repository.AiInvocationRepository.class.getClassLoader(),
@@ -429,7 +426,6 @@ public class EndToEndOperationalPipelineTest {
                 versionRepo,
                 execRepo,
                 nodeExecRepo,
-                jobRepo,
                 invoiceRepo,
                 registry,
                 new WorkflowValidationService(),

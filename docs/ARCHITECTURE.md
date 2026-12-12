@@ -48,6 +48,8 @@ OperationsPilot unifies multi-vendor commerce operations and enterprise Accounts
 - **Browser Token Storage & Refresh Replay Protection:** The React frontend stores short-lived access tokens strictly in memory (`client.ts` + React state) with single-flight `refreshSessionSingleFlight` coordination, while the backend sets `HttpOnly` `SameSite=Strict` `operationspilot_refresh` cookies, checks allowed `Origin`/`Referer` + `X-Requested-With` on cookie endpoints, locks rows with `PESSIMISTIC_WRITE` during `AuthService.refreshToken` (`findByTokenHashForUpdate`), issues `SecureRandom` refresh tokens, revokes sessions upon user deactivation, and revokes every session on token reuse detection (`SECURITY_ALERT_TOKEN_REUSE`).
 - **Integration Credentials Encrypted at Rest:** `AdminSettingsService` encrypts external ERP credentials using AES-256-GCM (`IntegrationSecretCipher`, fresh 12-byte random IV per write) into `integration_configs.encrypted_api_key` (`V4`), returning only `apiKeyMasked` and `hasApiKey` to callers.
 
+Workflow execution currently runs synchronously and persists node/execution state. The unused job-worker code was removed; the legacy `workflow_jobs` table remains in the schema to preserve existing database contents and is not read or written by the application.
+
 ---
 
 ## 3. Shared Procurement-to-Warehouse Integration

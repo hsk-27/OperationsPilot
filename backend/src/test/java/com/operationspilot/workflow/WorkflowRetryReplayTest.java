@@ -165,12 +165,6 @@ public class WorkflowRetryReplayTest {
                 }
         );
 
-        WorkflowJobRepository jobRepo = (WorkflowJobRepository) Proxy.newProxyInstance(
-                WorkflowJobRepository.class.getClassLoader(),
-                new Class<?>[]{WorkflowJobRepository.class},
-                (proxy, method, args) -> null
-        );
-
         InvoiceRepository invRepo = (InvoiceRepository) Proxy.newProxyInstance(
                 InvoiceRepository.class.getClassLoader(),
                 new Class<?>[]{InvoiceRepository.class},
@@ -229,7 +223,6 @@ public class WorkflowRetryReplayTest {
                 versionRepo,
                 execRepo,
                 nodeExecRepo,
-                jobRepo,
                 invRepo,
                 registry,
                 validationService,
