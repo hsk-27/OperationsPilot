@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.util.Map;
+import java.util.function.IntPredicate;
 
 @Service
 public class ConditionEvaluator {
@@ -16,27 +17,28 @@ public class ConditionEvaluator {
         }
 
         Object actualValue = resolveField(rule.getField(), context);
-        String targetValue = rule.getValue();
+        Object targetValue = resolveTarget(rule.getValue(), context);
 
         switch (rule.getOperator()) {
             case EQUALS:
-                return actualValue != null && actualValue.toString().equalsIgnoreCase(targetValue);
+                return actualValue != null && targetValue != null && actualValue.toString().equalsIgnoreCase(targetValue.toString());
             case NOT_EQUALS:
-                return actualValue == null || !actualValue.toString().equalsIgnoreCase(targetValue);
+                return actualValue == null || targetValue == null || !actualValue.toString().equalsIgnoreCase(targetValue.toString());
             case CONTAINS:
-                return actualValue != null && actualValue.toString().toLowerCase().contains(targetValue.toLowerCase());
+                return actualValue != null && targetValue != null
+                        && actualValue.toString().toLowerCase().contains(targetValue.toString().toLowerCase());
             case IS_EMPTY:
                 return actualValue == null || actualValue.toString().trim().isEmpty();
             case IS_NOT_EMPTY:
                 return actualValue != null && !actualValue.toString().trim().isEmpty();
             case GREATER_THAN:
-                return compareNumbers(actualValue, targetValue) > 0;
+                return compareNumbers(actualValue, targetValue, comparison -> comparison > 0);
             case GREATER_THAN_OR_EQUAL:
-                return compareNumbers(actualValue, targetValue) >= 0;
+                return compareNumbers(actualValue, targetValue, comparison -> comparison >= 0);
             case LESS_THAN:
-                return compareNumbers(actualValue, targetValue) < 0;
+                return compareNumbers(actualValue, targetValue, comparison -> comparison < 0);
             case LESS_THAN_OR_EQUAL:
-                return compareNumbers(actualValue, targetValue) <= 0;
+                return compareNumbers(actualValue, targetValue, comparison -> comparison <= 0);
             default:
                 return false;
         }
@@ -128,14 +130,23 @@ public class ConditionEvaluator {
         return context.get(path);
     }
 
-    private int compareNumbers(Object actual, String target) {
-        if (actual == null || target == null) return -1;
+    private boolean compareNumbers(Object actual, Object target, IntPredicate comparison) {
+        if (actual == null || target == null) return false;
         try {
             BigDecimal a = new BigDecimal(actual.toString());
-            BigDecimal b = new BigDecimal(target.trim());
-            return a.compareTo(b);
+            BigDecimal b = new BigDecimal(target.toString().trim());
+            return comparison.test(a.compareTo(b));
         } catch (NumberFormatException e) {
-            return -1;
+            return false;
         }
+    }
+
+    private Object resolveTarget(String target, Map<String, Object> context) {
+        if (target == null) return null;
+        String trimmed = target.trim();
+        if (trimmed.startsWith("$") && trimmed.length() > 1) {
+            return context.get(trimmed.substring(1));
+        }
+        return target;
     }
 }

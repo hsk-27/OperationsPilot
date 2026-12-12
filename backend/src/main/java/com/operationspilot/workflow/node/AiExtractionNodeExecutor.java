@@ -137,6 +137,10 @@ public class AiExtractionNodeExecutor implements WorkflowNodeExecutor {
 
             context.getContextData().put("extraction", extraction);
             context.getContextData().put("averageConfidence", extraction.getAverageConfidence());
+            if (extraction.getTotalAmount() != null) context.getContextData().put("totalAmount", extraction.getTotalAmount());
+            if (extraction.getSubtotal() != null) context.getContextData().put("subtotal", extraction.getSubtotal());
+            if (extraction.getTaxAmount() != null) context.getContextData().put("taxAmount", extraction.getTaxAmount());
+            if (extraction.getCurrency() != null) context.getContextData().put("currency", extraction.getCurrency());
 
             return NodeExecutionResult.completed(extractionJson);
 

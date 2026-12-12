@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.operationspilot.approval.entity.ApprovalTask;
 import com.operationspilot.approval.repository.ApprovalTaskRepository;
+import com.operationspilot.admin.entity.OrganizationSettings;
+import com.operationspilot.admin.repository.OrganizationSettingsRepository;
 import com.operationspilot.audit.service.AuditService;
 import com.operationspilot.common.exception.ApiException;
 import com.operationspilot.common.exception.ResourceNotFoundException;
@@ -46,6 +48,7 @@ public class WorkflowEngineService {
     private final ObjectMapper objectMapper;
     private ApprovalTaskRepository approvalTaskRepository;
     private PurchaseOrderMatchingService poMatchingService;
+    private OrganizationSettingsRepository settingsRepository;
 
     @Autowired
     public WorkflowEngineService(
@@ -79,6 +82,11 @@ public class WorkflowEngineService {
     @Autowired(required = false)
     public void setPoMatchingService(PurchaseOrderMatchingService poMatchingService) {
         this.poMatchingService = poMatchingService;
+    }
+
+    @Autowired(required = false)
+    public void setSettingsRepository(OrganizationSettingsRepository settingsRepository) {
+        this.settingsRepository = settingsRepository;
     }
 
     @Transactional
@@ -371,6 +379,14 @@ public class WorkflowEngineService {
             context.put("subtotal", invoice.getSubtotal());
             context.put("taxAmount", invoice.getTaxAmount());
             context.put("currency", invoice.getCurrency());
+            context.put("approvalThresholdAmount", new java.math.BigDecimal("5000.00"));
+            context.put("autoExportApproved", false);
+            if (settingsRepository != null) {
+                settingsRepository.findByOrganizationId(invoice.getOrganizationId()).ifPresent(settings -> {
+                    context.put("approvalThresholdAmount", settings.getApprovalThresholdAmount());
+                    context.put("autoExportApproved", settings.isAutoExportApproved());
+                });
+            }
             if (invoice.getValidationStatus() != null) {
                 context.put("validationStatus", invoice.getValidationStatus().name());
             }
@@ -556,14 +572,28 @@ public class WorkflowEngineService {
         def.setStatus("ACTIVE");
         def = definitionRepository.save(def);
 
+        JsonNode allChecksConfig = objectMapper.createObjectNode().set("rules", objectMapper.createArrayNode()
+                .add(objectMapper.createObjectNode().put("field", "validationStatus").put("operator", "EQUALS").put("value", "PASSED"))
+                .add(objectMapper.createObjectNode().put("field", "poMatchOutcome").put("operator", "EQUALS").put("value", "MATCHED")));
+        JsonNode approvalThresholdConfig = objectMapper.createObjectNode().set("rules", objectMapper.createArrayNode()
+                .add(objectMapper.createObjectNode().put("field", "currency").put("operator", "EQUALS").put("value", "USD"))
+                .add(objectMapper.createObjectNode().put("field", "totalAmount").put("operator", "LESS_THAN_OR_EQUAL").put("value", "$approvalThresholdAmount")));
+        JsonNode autoExportConfig = objectMapper.createObjectNode().set("rules", objectMapper.createArrayNode()
+                .add(objectMapper.createObjectNode().put("field", "autoExportApproved").put("operator", "EQUALS").put("value", "true")));
+        JsonNode automaticApprovalConfig = objectMapper.createObjectNode().put("autoApprove", true);
+
         List<WorkflowNode> nodes = List.of(
                 new WorkflowNode("start-1", NodeType.START, "Start Intake", null),
                 new WorkflowNode("extract-1", NodeType.AI_EXTRACTION, "AI Invoice Extraction", null),
                 new WorkflowNode("validate-1", NodeType.VALIDATE_INVOICE, "Deterministic Validation", null),
                 new WorkflowNode("match-po-1", NodeType.MATCH_PURCHASE_ORDER, "Match Purchase Order", null),
-                new WorkflowNode("check-rules-1", NodeType.CONDITION, "All Checks Passed?", null),
+                new WorkflowNode("check-rules-1", NodeType.CONDITION, "All Checks Passed?", allChecksConfig),
+                new WorkflowNode("post-review-check-1", NodeType.CONDITION, "Review Checks Passed?", allChecksConfig),
+                new WorkflowNode("approval-route-1", NodeType.CONDITION, "Below Approval Threshold?", approvalThresholdConfig),
+                new WorkflowNode("auto-approval-1", NodeType.APPROVAL, "Automatic Approval", automaticApprovalConfig),
                 new WorkflowNode("approval-1", NodeType.APPROVAL, "Human Approval Task", null),
                 new WorkflowNode("review-1", NodeType.MANUAL_REVIEW, "Operator Manual Review", null),
+                new WorkflowNode("export-route-1", NodeType.CONDITION, "Automatic Export Enabled?", autoExportConfig),
                 new WorkflowNode("export-1", NodeType.EXPORT_INVOICE, "Export Invoice", null),
                 new WorkflowNode("end-1", NodeType.END, "End Pipeline", null)
         );
@@ -573,10 +603,17 @@ public class WorkflowEngineService {
                 new WorkflowEdge("extract-1", "validate-1"),
                 new WorkflowEdge("validate-1", "match-po-1"),
                 new WorkflowEdge("match-po-1", "check-rules-1"),
-                new WorkflowEdge("check-rules-1", "approval-1", "TRUE"),
+                new WorkflowEdge("check-rules-1", "approval-route-1", "TRUE"),
                 new WorkflowEdge("check-rules-1", "review-1", "FALSE"),
-                new WorkflowEdge("approval-1", "export-1"),
-                new WorkflowEdge("review-1", "approval-1"),
+                new WorkflowEdge("review-1", "post-review-check-1"),
+                new WorkflowEdge("post-review-check-1", "approval-route-1", "TRUE"),
+                new WorkflowEdge("post-review-check-1", "review-1", "FALSE"),
+                new WorkflowEdge("approval-route-1", "auto-approval-1", "TRUE"),
+                new WorkflowEdge("approval-route-1", "approval-1", "FALSE"),
+                new WorkflowEdge("auto-approval-1", "export-route-1"),
+                new WorkflowEdge("approval-1", "export-route-1"),
+                new WorkflowEdge("export-route-1", "export-1", "TRUE"),
+                new WorkflowEdge("export-route-1", "end-1", "FALSE"),
                 new WorkflowEdge("export-1", "end-1")
         );
 

@@ -38,4 +38,23 @@ class ConditionEvaluatorTest {
 
         assertTrue(evaluator.evaluate(new ConditionRule("currency", ConditionRule.Operator.CONTAINS, "US"), ctx));
     }
+
+    @Test
+    @DisplayName("Invalid or missing numeric values never satisfy numeric conditions")
+    void invalidNumericValuesDoNotPassLessThanChecks() {
+        assertFalse(evaluator.evaluate(new ConditionRule("totalAmount", ConditionRule.Operator.LESS_THAN, "5000"), Map.of()));
+        assertFalse(evaluator.evaluate(new ConditionRule("totalAmount", ConditionRule.Operator.LESS_THAN, "5000"),
+                Map.of("totalAmount", "not-an-amount")));
+    }
+
+    @Test
+    @DisplayName("Numeric conditions can compare against a context setting")
+    void numericRuleResolvesContextReference() {
+        Map<String, Object> ctx = Map.of(
+                "totalAmount", new BigDecimal("499.99"),
+                "approvalThresholdAmount", new BigDecimal("500.00")
+        );
+        assertTrue(evaluator.evaluate(new ConditionRule("totalAmount", ConditionRule.Operator.LESS_THAN_OR_EQUAL,
+                "$approvalThresholdAmount"), ctx));
+    }
 }

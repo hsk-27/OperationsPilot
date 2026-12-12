@@ -3,6 +3,10 @@ package com.operationspilot.e2e;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.operationspilot.common.config.ProdSecurityValidator;
+import com.operationspilot.admin.entity.OrganizationSettings;
+import com.operationspilot.admin.repository.OrganizationSettingsRepository;
+import com.operationspilot.organization.entity.Organization;
+import com.operationspilot.organization.repository.OrganizationRepository;
 import com.operationspilot.workflow.entity.WorkflowExecution;
 import com.operationspilot.workflow.entity.WorkflowNodeExecution;
 import com.operationspilot.workflow.repository.WorkflowDefinitionRepository;
@@ -10,6 +14,7 @@ import com.operationspilot.workflow.repository.WorkflowExecutionRepository;
 import com.operationspilot.workflow.repository.WorkflowNodeExecutionRepository;
 import com.operationspilot.workflow.repository.WorkflowVersionRepository;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -55,6 +60,24 @@ public class OperationsPilotEndToEndScenariosTest {
     @Autowired
     private WorkflowVersionRepository versionRepository;
 
+    @Autowired
+    private OrganizationRepository organizationRepository;
+
+    @Autowired
+    private OrganizationSettingsRepository settingsRepository;
+
+    @BeforeEach
+    void configureDefaultWorkflowForHumanApprovalScenarios() {
+        Organization organization = organizationRepository.findAll().stream()
+                .filter(candidate -> "global-logistics".equals(candidate.getSlug()))
+                .findFirst().orElseThrow();
+        OrganizationSettings settings = settingsRepository.findByOrganizationId(organization.getId())
+                .orElseGet(() -> new OrganizationSettings(organization.getId()));
+        settings.setApprovalThresholdAmount(BigDecimal.ZERO);
+        settings.setAutoExportApproved(true);
+        settingsRepository.save(settings);
+    }
+
     private String loginAndGetToken(String email, String password) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -95,6 +118,27 @@ public class OperationsPilotEndToEndScenariosTest {
 
     private String shortCode() {
         return UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+    }
+
+    private String createMatchingPurchaseOrder(String actorToken, String supplierId, String code, BigDecimal total) throws Exception {
+        MvcResult poRes = mockMvc.perform(post("/api/v1/purchase-orders")
+                        .header("Authorization", "Bearer " + actorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "purchaseOrderNumber", "PO-" + code,
+                                "supplierId", supplierId,
+                                "issueDate", LocalDate.now().toString(),
+                                "currency", "USD",
+                                "lines", List.of(Map.of(
+                                        "description", "Standard operational goods / consulting services",
+                                        "quantity", 1,
+                                        "unitPrice", total,
+                                        "taxRate", 0
+                                ))
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn();
+        return objectMapper.readTree(poRes.getResponse().getContentAsString()).path("data").path("id").asText();
     }
 
     @Test
@@ -246,12 +290,14 @@ public class OperationsPilotEndToEndScenariosTest {
                 .andExpect(status().isOk())
                 .andReturn();
         String supplierId = objectMapper.readTree(supRes.getResponse().getContentAsString()).path("data").path("id").asText();
+        String poId = createMatchingPurchaseOrder(operatorToken, supplierId, "REV-" + code, new BigDecimal("500.00"));
 
         mockMvc.perform(patch("/api/v1/invoices/" + invoiceId)
                         .header("Authorization", "Bearer " + operatorToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
                                 "supplierId", supplierId,
+                                "purchaseOrderId", poId,
                                 "invoiceNumber", "INV-REV-FIXED-" + code,
                                 "invoiceDate", LocalDate.now().toString(),
                                 "dueDate", LocalDate.now().plusDays(15).toString(),
@@ -314,6 +360,7 @@ public class OperationsPilotEndToEndScenariosTest {
                 .andReturn();
         String supName = "Reject Supplier " + code;
         String supplierId = objectMapper.readTree(supRes.getResponse().getContentAsString()).path("data").path("id").asText();
+        String poId = createMatchingPurchaseOrder(ownerToken, supplierId, "REJ-" + code, new BigDecimal("250.00"));
 
         byte[] pdfBytes = buildMinimalPdf(
                 "Invoice Number: INV-REJ-" + code,
@@ -324,6 +371,7 @@ public class OperationsPilotEndToEndScenariosTest {
         MockMultipartFile file = new MockMultipartFile("file", "reject-" + code + ".pdf", "application/pdf", pdfBytes);
         MvcResult uploadRes = mockMvc.perform(multipart("/api/v1/invoices/upload")
                         .file(file)
+                        .param("purchaseOrderId", poId)
                         .header("Authorization", "Bearer " + ownerToken))
                 .andExpect(status().isOk())
                 .andReturn();
@@ -387,8 +435,12 @@ public class OperationsPilotEndToEndScenariosTest {
         );
         MockMultipartFile file = new MockMultipartFile("file", "retry-" + code + ".pdf", "application/pdf", pdfBytes);
 
+        String supplierId = objectMapper.readTree(supRes.getResponse().getContentAsString()).path("data").path("id").asText();
+        String poId = createMatchingPurchaseOrder(ownerToken, supplierId, "RTY-" + code, new BigDecimal("1180.00"));
+
         MvcResult uploadRes = mockMvc.perform(multipart("/api/v1/invoices/upload")
                         .file(file)
+                        .param("purchaseOrderId", poId)
                         .header("Authorization", "Bearer " + ownerToken))
                 .andExpect(status().isOk())
                 .andReturn();

@@ -34,6 +34,13 @@ public class ApprovalNodeExecutor implements WorkflowNodeExecutor {
         Invoice invoice = invoiceRepository.findById(context.getInvoiceId())
                 .orElseThrow(() -> new IllegalArgumentException("Invoice not found: " + context.getInvoiceId()));
 
+        if (configuration != null && configuration.path("autoApprove").asBoolean(false)) {
+            invoice.setApprovalStatus(ApprovalStatus.APPROVED);
+            invoice.setProcessingStatus(ProcessingStatus.APPROVED);
+            invoiceRepository.save(invoice);
+            return NodeExecutionResult.completed("{\"approvalStatus\":\"APPROVED\",\"mode\":\"AUTOMATIC\"}");
+        }
+
         String role = "APPROVER";
         if (configuration != null) {
             if (configuration.has("approverRole") && !configuration.get("approverRole").asText("").isBlank()) {
