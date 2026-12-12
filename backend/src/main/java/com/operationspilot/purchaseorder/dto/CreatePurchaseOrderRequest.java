@@ -2,6 +2,10 @@ package com.operationspilot.purchaseorder.dto;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.DecimalMin;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
@@ -16,10 +20,12 @@ public class CreatePurchaseOrderRequest {
 
     private LocalDate issueDate;
 
+    @Pattern(regexp = "(?i)^[A-Z]{3}$", message = "Currency must be a 3-letter ISO code")
     private String currency = "USD";
 
     @NotNull(message = "Line items are required")
-    private List<CreatePoLineRequest> lines;
+    @NotEmpty(message = "At least one line item is required")
+    private List<@Valid CreatePoLineRequest> lines;
 
     public CreatePurchaseOrderRequest() {}
 
@@ -70,11 +76,14 @@ public class CreatePurchaseOrderRequest {
         private String description;
 
         @NotNull(message = "Quantity is required")
+        @DecimalMin(value = "0.000001", message = "Quantity must be positive")
         private BigDecimal quantity;
 
         @NotNull(message = "Unit price is required")
+        @DecimalMin(value = "0.00", message = "Unit price cannot be negative")
         private BigDecimal unitPrice;
 
+        @DecimalMin(value = "0.00", message = "Tax rate cannot be negative")
         private BigDecimal taxRate = BigDecimal.ZERO;
 
         public CreatePoLineRequest() {}

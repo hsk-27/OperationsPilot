@@ -150,20 +150,20 @@ public class PurchaseOrderServiceTest {
     }
 
     @Test
-    @DisplayName("Update purchase order status and total amount")
-    public void testUpdatePurchaseOrder() {
+    @DisplayName("Purchase order totals and receipt status cannot be edited directly")
+    public void testUpdatePurchaseOrderRejectsInconsistentTotalsAndStatus() {
         CreatePurchaseOrderRequest req = new CreatePurchaseOrderRequest();
         req.setPurchaseOrderNumber("PO-UPDATE");
         req.setLines(List.of());
         PurchaseOrderDto created = purchaseOrderService.createPurchaseOrder(req);
 
         UpdatePurchaseOrderRequest updateReq = new UpdatePurchaseOrderRequest();
-        updateReq.setStatus("CLOSED");
+        updateReq.setStatus("RECEIVED");
         updateReq.setTotalAmount(new BigDecimal("3500.00"));
 
-        PurchaseOrderDto updated = purchaseOrderService.updatePurchaseOrder(created.getId(), updateReq);
-        assertEquals("CLOSED", updated.getStatus());
-        assertEquals(new BigDecimal("3500.00"), updated.getTotalAmount());
+        assertThrows(BusinessRuleViolationException.class,
+                () -> purchaseOrderService.updatePurchaseOrder(created.getId(), updateReq));
+        assertEquals("OPEN", purchaseOrderService.getPurchaseOrder(created.getId()).getStatus());
     }
 
     @Test
@@ -221,5 +221,56 @@ public class PurchaseOrderServiceTest {
         );
         assertThrows(BusinessRuleViolationException.class,
                 () -> serviceWithInventory.receivePurchaseOrder(created.getId(), "admin@opspilot.io"));
+    }
+
+    @Test
+    @DisplayName("Fractional warehouse quantities are rejected instead of truncated during receipt")
+    public void testReceiveRejectsFractionalWarehouseQuantity() {
+        InventoryService mockInventory = org.mockito.Mockito.mock(InventoryService.class);
+        PurchaseOrderService serviceWithInventory = new PurchaseOrderService(
+                purchaseOrderServiceRepository(), supplierRepositoryProxy(), mockInventory);
+
+        CreatePurchaseOrderRequest req = new CreatePurchaseOrderRequest();
+        req.setPurchaseOrderNumber("PO-WH-FRACTIONAL");
+        req.setSupplierId(supplierId);
+        CreatePoLineRequest line = new CreatePoLineRequest();
+        line.setSku("SKU-AUDIO-PRO-BLK");
+        line.setDescription("Fractional stock line");
+        line.setQuantity(new BigDecimal("1.5"));
+        line.setUnitPrice(new BigDecimal("10.00"));
+        line.setTaxRate(BigDecimal.ZERO);
+        req.setLines(List.of(line));
+
+        PurchaseOrderDto created = serviceWithInventory.createPurchaseOrder(req);
+        assertThrows(BusinessRuleViolationException.class,
+                () -> serviceWithInventory.receivePurchaseOrder(created.getId(), "admin@opspilot.io"));
+        org.mockito.Mockito.verifyNoInteractions(mockInventory);
+    }
+
+    private PurchaseOrderRepository purchaseOrderServiceRepository() {
+        return (PurchaseOrderRepository) Proxy.newProxyInstance(
+                PurchaseOrderRepository.class.getClassLoader(),
+                new Class<?>[]{PurchaseOrderRepository.class},
+                (proxy, method, args) -> {
+                    if ("save".equals(method.getName())) {
+                        PurchaseOrder po = (PurchaseOrder) args[0];
+                        if (po.getId() == null) po.setId(UUID.randomUUID());
+                        poStore.put(po.getId(), po);
+                        return po;
+                    }
+                    if ("findByIdAndOrganizationId".equals(method.getName())) {
+                        return Optional.ofNullable(poStore.get(args[0]));
+                    }
+                    if ("existsByOrganizationIdAndPurchaseOrderNumber".equals(method.getName())) return false;
+                    return null;
+                });
+    }
+
+    private SupplierRepository supplierRepositoryProxy() {
+        return (SupplierRepository) Proxy.newProxyInstance(
+                SupplierRepository.class.getClassLoader(),
+                new Class<?>[]{SupplierRepository.class},
+                (proxy, method, args) -> "findByIdAndOrganizationId".equals(method.getName())
+                        ? Optional.ofNullable(supplierStore.get(args[0])) : null);
     }
 }

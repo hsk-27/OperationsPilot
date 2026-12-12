@@ -128,11 +128,20 @@ public class PurchaseOrderService {
         PurchaseOrder po = purchaseOrderRepository.findByIdAndOrganizationId(id, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("PurchaseOrder", id));
 
+        if (!"OPEN".equalsIgnoreCase(po.getStatus())) {
+            throw new BusinessRuleViolationException("Only OPEN purchase orders can be updated");
+        }
+
         if (request.getStatus() != null && !request.getStatus().isBlank()) {
-            po.setStatus(request.getStatus().trim().toUpperCase());
+            if (!"CANCELLED".equalsIgnoreCase(request.getStatus().trim())) {
+                throw new BusinessRuleViolationException("Use the receive endpoint to mark a purchase order RECEIVED");
+            }
+            po.setStatus("CANCELLED");
         }
         if (request.getTotalAmount() != null) {
-            po.setTotalAmount(request.getTotalAmount());
+            if (request.getTotalAmount().compareTo(po.getTotalAmount()) != 0) {
+                throw new BusinessRuleViolationException("Purchase order totals are calculated from line items and cannot be edited directly");
+            }
         }
         if (request.getSupplierId() != null) {
             supplierRepository.findByIdAndOrganizationId(request.getSupplierId(), orgId)
@@ -173,14 +182,21 @@ public class PurchaseOrderService {
         if (inventoryService != null && po.getLines() != null) {
             for (PurchaseOrderLine line : po.getLines()) {
                 if (line.getSku() != null && !line.getSku().isBlank() && line.getQuantity() != null) {
-                    int qty = line.getQuantity().intValue();
-                    if (qty > 0) {
-                        boolean stocked = inventoryService.receivePurchaseOrderStock(
-                                line.getSku(), qty, po.getPurchaseOrderNumber(), performedBy);
-                        if (!stocked && inventoryRepository != null) {
-                            throw new BusinessRuleViolationException(
-                                    "Failed to receive warehouse stock for SKU: " + line.getSku());
-                        }
+                    int qty;
+                    try {
+                        qty = line.getQuantity().intValueExact();
+                    } catch (ArithmeticException ex) {
+                        throw new BusinessRuleViolationException(
+                                "Warehouse SKU receipt quantities must be whole numbers: " + line.getSku());
+                    }
+                    if (qty <= 0) {
+                        throw new BusinessRuleViolationException("Warehouse SKU receipt quantities must be positive: " + line.getSku());
+                    }
+                    boolean stocked = inventoryService.receivePurchaseOrderStock(
+                            line.getSku(), qty, po.getPurchaseOrderNumber(), performedBy);
+                    if (!stocked && inventoryRepository != null) {
+                        throw new BusinessRuleViolationException(
+                                "Failed to receive warehouse stock for SKU: " + line.getSku());
                     }
                 }
             }
