@@ -10,5 +10,4 @@ import java.util.UUID;
 @Repository
 public interface DocumentRepository extends JpaRepository<Document, UUID> {
     Optional<Document> findByIdAndOrganizationId(UUID id, UUID organizationId);
-    Optional<Document> findByOrganizationIdAndChecksumSha256(UUID organizationId, String checksumSha256);
 }

@@ -65,6 +65,14 @@ public class AiExtractionNodeExecutor implements WorkflowNodeExecutor {
                 Path docPath = documentStorageService.getDocumentPath(invoice.getDocumentId());
                 filename = docPath.getFileName().toString();
                 DocumentTextExtractor.ExtractedDocumentText extracted = textExtractor.extract(docPath);
+                if (!extracted.isSuccess()) {
+                    String reason = extracted.getError() != null
+                            ? extracted.getError()
+                            : "No extractable text was found in the PDF";
+                    invoice.setProcessingStatus(ProcessingStatus.FAILED);
+                    invoiceRepository.save(invoice);
+                    return NodeExecutionResult.failed("Document text extraction failed: " + reason);
+                }
                 documentText = extracted.getText();
             }
 

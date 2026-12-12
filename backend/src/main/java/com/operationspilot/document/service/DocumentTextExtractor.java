@@ -18,6 +18,7 @@ import java.util.zip.InflaterInputStream;
 public class DocumentTextExtractor {
 
     private static final Logger log = LoggerFactory.getLogger(DocumentTextExtractor.class);
+    private static final long MAX_DECOMPRESSED_BYTES = 16L * 1024 * 1024;
 
     private static final Pattern STREAM_PATTERN = Pattern.compile("stream\\r?\\n(.*?)\\r?\\nendstream", Pattern.DOTALL);
     private static final Pattern TEXT_BLOCK_PATTERN = Pattern.compile("\\((.*?)\\)\\s*(?:Tj|'|\")|\\[(.*?)\\]\\s*TJ", Pattern.DOTALL);
@@ -39,17 +40,26 @@ public class DocumentTextExtractor {
             }
 
             StringBuilder extractedText = new StringBuilder();
+            long remainingDecompressedBytes = MAX_DECOMPRESSED_BYTES;
+            boolean decompressionLimitExceeded = false;
 
             // 1. Look for text in uncompressed or decompressed streams
             Matcher streamMatcher = STREAM_PATTERN.matcher(rawContent);
-            while (streamMatcher.find()) {
+            while (streamMatcher.find() && remainingDecompressedBytes > 0) {
                 String streamData = streamMatcher.group(1);
                 byte[] streamBytes = streamData.getBytes(StandardCharsets.ISO_8859_1);
 
                 // Try FlateDecode decompress
-                String textCandidate = decompressStream(streamBytes);
-                if (textCandidate == null) {
+                DecompressionResult decompressed = decompressStream(streamBytes, remainingDecompressedBytes);
+                String textCandidate;
+                if (decompressed == null) {
                     textCandidate = streamData;
+                } else if (decompressed.limitExceeded()) {
+                    decompressionLimitExceeded = true;
+                    break;
+                } else {
+                    remainingDecompressedBytes -= decompressed.byteCount();
+                    textCandidate = decompressed.content();
                 }
 
                 extractTextFromStream(textCandidate, extractedText);
@@ -62,12 +72,15 @@ public class DocumentTextExtractor {
 
             long durationMs = System.currentTimeMillis() - startTime;
             String text = extractedText.toString().trim();
-            boolean success = !text.isBlank();
+            boolean success = !text.isBlank() && !decompressionLimitExceeded;
+            String error = decompressionLimitExceeded
+                    ? "PDF decompressed content exceeds the 16 MB extraction limit"
+                    : null;
 
             log.info("Document extraction completed: bytes={}, pages={}, textLength={}, durationMs={}",
                     fileBytes.length, pageCount, text.length(), durationMs);
 
-            return new ExtractedDocumentText(text, pageCount, success, durationMs, null);
+            return new ExtractedDocumentText(text, pageCount, success, durationMs, error);
 
         } catch (Exception ex) {
             long durationMs = System.currentTimeMillis() - startTime;
@@ -101,21 +114,28 @@ public class DocumentTextExtractor {
                   .replace("\\\\", "\\");
     }
 
-    private String decompressStream(byte[] compressedBytes) {
+    private DecompressionResult decompressStream(byte[] compressedBytes, long maxBytes) {
         try (ByteArrayInputStream bais = new ByteArrayInputStream(compressedBytes);
              InflaterInputStream inflater = new InflaterInputStream(bais);
              ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
 
             byte[] buffer = new byte[1024];
+            long totalBytes = 0;
             int len;
             while ((len = inflater.read(buffer)) > 0) {
+                if (totalBytes + len > maxBytes) {
+                    return new DecompressionResult("", maxBytes, true);
+                }
                 baos.write(buffer, 0, len);
+                totalBytes += len;
             }
-            return baos.toString(StandardCharsets.ISO_8859_1);
+            return new DecompressionResult(baos.toString(StandardCharsets.ISO_8859_1), totalBytes, false);
         } catch (IOException e) {
             return null; // Not a flate stream or corrupted
         }
     }
+
+    private record DecompressionResult(String content, long byteCount, boolean limitExceeded) {}
 
     public static class ExtractedDocumentText {
         private final String text;
