@@ -28,6 +28,16 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
     @Query(value = "SELECT DISTINCT o FROM Order o JOIN o.items i WHERE i.seller.id = :sellerId ORDER BY o.createdAt DESC",
             countQuery = "SELECT COUNT(DISTINCT o) FROM Order o JOIN o.items i WHERE i.seller.id = :sellerId")
     Page<Order> findOrdersContainingSeller(@Param("sellerId") UUID sellerId, Pageable pageable);
+
+    @Query(value = "SELECT DISTINCT o FROM Order o JOIN o.items i JOIN i.seller s JOIN s.user u " +
+            "WHERE EXISTS (SELECT 1 FROM OrganizationMembership m WHERE m.organizationId = :organizationId " +
+            "AND m.userId = u.id AND UPPER(m.status) = 'ACTIVE') " +
+            "ORDER BY o.createdAt DESC",
+            countQuery = "SELECT COUNT(DISTINCT o) FROM Order o JOIN o.items i JOIN i.seller s JOIN s.user u " +
+                    "WHERE EXISTS (SELECT 1 FROM OrganizationMembership m WHERE m.organizationId = :organizationId " +
+                    "AND m.userId = u.id AND UPPER(m.status) = 'ACTIVE')")
+    Page<Order> findOrdersContainingOrganization(@Param("organizationId") UUID organizationId, Pageable pageable);
+
     Page<Order> findByStatusOrderByCreatedAtDesc(OrderStatus status, Pageable pageable);
 
     @Query("SELECT o.status, COUNT(o) FROM Order o GROUP BY o.status")

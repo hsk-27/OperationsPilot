@@ -73,6 +73,10 @@ public class OrderController {
                     .orElseThrow(() -> new ResourceNotFoundException("Seller profile not found for user: " + principal.getId()));
             return ResponseEntity.ok(PageResponse.from(orderService.getSellerOrders(seller.getId(), pageRequest)));
         }
+        if (principal.getRole() == Role.OWNER || principal.getRole() == Role.OPERATOR) {
+            UUID orgId = com.operationspilot.common.tenant.TenantContext.requireCurrentTenant();
+            return ResponseEntity.ok(PageResponse.from(orderService.getOrganizationOrders(orgId, pageRequest)));
+        }
         return ResponseEntity.ok(PageResponse.from(orderService.getAllOrders(pageRequest)));
     }
 
@@ -81,7 +85,16 @@ public class OrderController {
     public ResponseEntity<OrderResponse> getOrderById(
             @PathVariable UUID id,
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(orderService.getOrderById(id, principal.getUser()));
+        UUID sellerId = null;
+        if (principal.getRole() == Role.SELLER) {
+            sellerId = sellerRepository.findByUserId(principal.getId())
+                    .map(com.operationspilot.seller.domain.Seller::getId)
+                    .orElse(null);
+        }
+        UUID orgId = (principal.getRole() == Role.OWNER || principal.getRole() == Role.OPERATOR)
+                ? com.operationspilot.common.tenant.TenantContext.requireCurrentTenant()
+                : com.operationspilot.common.tenant.TenantContext.getCurrentTenant();
+        return ResponseEntity.ok(orderService.getOrderById(id, principal.getUser(), sellerId, orgId));
     }
 
     @PostMapping("/{id}/cancel")

@@ -49,4 +49,25 @@ public interface InventoryRepository extends JpaRepository<Inventory, UUID> {
     long countLowStock(@Param("threshold") int threshold);
 
     Page<Inventory> findBySellerId(UUID sellerId, Pageable pageable);
+
+    @Query("SELECT i FROM Inventory i JOIN i.seller s JOIN s.user u WHERE EXISTS (" +
+            "SELECT 1 FROM OrganizationMembership m WHERE m.organizationId = :organizationId " +
+            "AND m.userId = u.id AND UPPER(m.status) = 'ACTIVE')")
+    Page<Inventory> findByOrganizationId(@Param("organizationId") UUID organizationId, Pageable pageable);
+
+    @Query("SELECT i FROM Inventory i JOIN i.seller s JOIN s.user u WHERE i.sku = :sku AND EXISTS (" +
+            "SELECT 1 FROM OrganizationMembership m WHERE m.organizationId = :organizationId " +
+            "AND m.userId = u.id AND UPPER(m.status) = 'ACTIVE')")
+    Optional<Inventory> findBySkuAndOrganizationId(@Param("sku") String sku, @Param("organizationId") UUID organizationId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT i FROM Inventory i JOIN i.seller s JOIN s.user u WHERE i.sku = :sku AND EXISTS (" +
+            "SELECT 1 FROM OrganizationMembership m WHERE m.organizationId = :organizationId " +
+            "AND m.userId = u.id AND UPPER(m.status) = 'ACTIVE')")
+    Optional<Inventory> findBySkuAndOrganizationIdWithLock(@Param("sku") String sku, @Param("organizationId") UUID organizationId);
+
+    @Query("SELECT i FROM Inventory i JOIN i.seller s JOIN s.user u WHERE (i.onHand - i.reserved) <= :threshold AND EXISTS (" +
+            "SELECT 1 FROM OrganizationMembership m WHERE m.organizationId = :organizationId " +
+            "AND m.userId = u.id AND UPPER(m.status) = 'ACTIVE')")
+    List<Inventory> findLowStockByOrganizationId(@Param("organizationId") UUID organizationId, @Param("threshold") int threshold);
 }

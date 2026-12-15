@@ -12,8 +12,10 @@ import com.operationspilot.inventory.dto.StockAdjustmentRequest;
 import com.operationspilot.inventory.repository.InventoryMovementRepository;
 import com.operationspilot.inventory.repository.InventoryRepository;
 import com.operationspilot.inventory.repository.StockReservationRepository;
+import com.operationspilot.organization.repository.OrganizationMembershipRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -33,6 +35,7 @@ public class InventoryService {
     private final InventoryRepository inventoryRepository;
     private final InventoryMovementRepository movementRepository;
     private final StockReservationRepository reservationRepository;
+    private OrganizationMembershipRepository organizationMembershipRepository;
 
     public InventoryService(InventoryRepository inventoryRepository,
                             InventoryMovementRepository movementRepository,
@@ -42,15 +45,28 @@ public class InventoryService {
         this.reservationRepository = reservationRepository;
     }
 
+    @Autowired(required = false)
+    public void setOrganizationMembershipRepository(OrganizationMembershipRepository organizationMembershipRepository) {
+        this.organizationMembershipRepository = organizationMembershipRepository;
+    }
+
     @Transactional(readOnly = true)
     public Page<InventoryResponse> listInventory(Pageable pageable) {
-        return listInventory(pageable, null);
+        return listInventory(pageable, null, null);
     }
 
     @Transactional(readOnly = true)
     public Page<InventoryResponse> listInventory(Pageable pageable, UUID sellerId) {
+        return listInventory(pageable, sellerId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<InventoryResponse> listInventory(Pageable pageable, UUID sellerId, UUID organizationId) {
         if (sellerId != null) {
             return inventoryRepository.findBySellerId(sellerId, pageable).map(InventoryResponse::from);
+        }
+        if (organizationId != null) {
+            return inventoryRepository.findByOrganizationId(organizationId, pageable).map(InventoryResponse::from);
         }
         return inventoryRepository.findAll(pageable)
                 .map(InventoryResponse::from);
@@ -58,29 +74,49 @@ public class InventoryService {
 
     @Transactional(readOnly = true)
     public InventoryResponse getInventoryBySku(String sku) {
-        return getInventoryBySku(sku, null);
+        return getInventoryBySku(sku, null, null);
     }
 
     @Transactional(readOnly = true)
     public InventoryResponse getInventoryBySku(String sku, UUID sellerId) {
+        return getInventoryBySku(sku, sellerId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public InventoryResponse getInventoryBySku(String sku, UUID sellerId, UUID organizationId) {
         String normalizedSku = sku.toUpperCase().trim();
-        Inventory inventory = (sellerId == null
-                ? inventoryRepository.findBySku(normalizedSku)
-                : inventoryRepository.findBySkuAndSellerId(normalizedSku, sellerId))
-                .orElseThrow(() -> new ResourceNotFoundException("Inventory not found for SKU: " + sku));
+        Optional<Inventory> found;
+        if (sellerId != null) {
+            found = inventoryRepository.findBySkuAndSellerId(normalizedSku, sellerId);
+        } else if (organizationId != null) {
+            found = inventoryRepository.findBySkuAndOrganizationId(normalizedSku, organizationId);
+        } else {
+            found = inventoryRepository.findBySku(normalizedSku);
+        }
+        Inventory inventory = found.orElseThrow(() -> new ResourceNotFoundException("Inventory not found for SKU: " + sku));
         return InventoryResponse.from(inventory);
     }
 
     @Transactional(readOnly = true)
     public List<InventoryResponse> getLowStockReport(int threshold) {
-        return getLowStockReport(threshold, null);
+        return getLowStockReport(threshold, null, null);
     }
 
     @Transactional(readOnly = true)
     public List<InventoryResponse> getLowStockReport(int threshold, UUID sellerId) {
-        var lowStock = sellerId == null
-                ? inventoryRepository.findLowStock(threshold)
-                : inventoryRepository.findLowStockBySellerId(sellerId, threshold);
+        return getLowStockReport(threshold, sellerId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<InventoryResponse> getLowStockReport(int threshold, UUID sellerId, UUID organizationId) {
+        List<Inventory> lowStock;
+        if (sellerId != null) {
+            lowStock = inventoryRepository.findLowStockBySellerId(sellerId, threshold);
+        } else if (organizationId != null) {
+            lowStock = inventoryRepository.findLowStockByOrganizationId(organizationId, threshold);
+        } else {
+            lowStock = inventoryRepository.findLowStock(threshold);
+        }
         return lowStock.stream()
                 .map(InventoryResponse::from)
                 .toList();
@@ -88,15 +124,25 @@ public class InventoryService {
 
     @Transactional(readOnly = true)
     public Page<InventoryMovementResponse> getMovementHistory(String sku, Pageable pageable) {
-        return getMovementHistory(sku, pageable, null);
+        return getMovementHistory(sku, pageable, null, null);
     }
 
     @Transactional(readOnly = true)
     public Page<InventoryMovementResponse> getMovementHistory(String sku, Pageable pageable, UUID sellerId) {
-        if (sellerId != null && inventoryRepository.findBySkuAndSellerId(sku.toUpperCase().trim(), sellerId).isEmpty()) {
+        return getMovementHistory(sku, pageable, sellerId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<InventoryMovementResponse> getMovementHistory(String sku, Pageable pageable, UUID sellerId, UUID organizationId) {
+        String normalizedSku = sku.toUpperCase().trim();
+        if (sellerId != null && inventoryRepository.findBySkuAndSellerId(normalizedSku, sellerId).isEmpty()) {
             throw new ResourceNotFoundException("Inventory not found for SKU: " + sku);
         }
-        return movementRepository.findBySkuOrderByCreatedAtDesc(sku.toUpperCase().trim(), pageable)
+        if (sellerId == null && organizationId != null
+                && inventoryRepository.findBySkuAndOrganizationId(normalizedSku, organizationId).isEmpty()) {
+            throw new ResourceNotFoundException("Inventory not found for SKU: " + sku);
+        }
+        return movementRepository.findBySkuOrderByCreatedAtDesc(normalizedSku, pageable)
                 .map(InventoryMovementResponse::from);
     }
 
@@ -105,16 +151,26 @@ public class InventoryService {
      */
     @Transactional
     public InventoryResponse adjustStock(StockAdjustmentRequest request, String performedBy) {
-        return adjustStock(request, performedBy, null);
+        return adjustStock(request, performedBy, null, null);
     }
 
     @Transactional
     public InventoryResponse adjustStock(StockAdjustmentRequest request, String performedBy, UUID sellerId) {
+        return adjustStock(request, performedBy, sellerId, null);
+    }
+
+    @Transactional
+    public InventoryResponse adjustStock(StockAdjustmentRequest request, String performedBy, UUID sellerId, UUID organizationId) {
         String sku = request.sku().toUpperCase().trim();
-        Inventory inventory = (sellerId == null
-                ? inventoryRepository.findBySkuWithLock(sku)
-                : inventoryRepository.findBySkuAndSellerIdWithLock(sku, sellerId))
-                .orElseThrow(() -> new ResourceNotFoundException("Inventory not found for SKU: " + sku));
+        Optional<Inventory> found;
+        if (sellerId != null) {
+            found = inventoryRepository.findBySkuAndSellerIdWithLock(sku, sellerId);
+        } else if (organizationId != null) {
+            found = inventoryRepository.findBySkuAndOrganizationIdWithLock(sku, organizationId);
+        } else {
+            found = inventoryRepository.findBySkuWithLock(sku);
+        }
+        Inventory inventory = found.orElseThrow(() -> new ResourceNotFoundException("Inventory not found for SKU: " + sku));
 
         int previousOnHand = inventory.getOnHand();
         int newOnHand = request.newOnHand();
@@ -158,10 +214,19 @@ public class InventoryService {
             throw new BusinessRuleViolationException("Cannot reserve empty items");
         }
 
+        Map<String, Integer> normalizedQuantities = new LinkedHashMap<>();
+        for (Map.Entry<String, Integer> entry : skuQuantities.entrySet()) {
+            if (entry.getKey() == null || entry.getKey().isBlank()) {
+                throw new BusinessRuleViolationException("SKU cannot be blank");
+            }
+            if (entry.getValue() == null || entry.getValue() <= 0) {
+                throw new BusinessRuleViolationException("Requested quantity must be positive for SKU: " + entry.getKey());
+            }
+            normalizedQuantities.merge(entry.getKey().toUpperCase().trim(), entry.getValue(), Integer::sum);
+        }
+
         // Deadlock prevention: sort SKU names alphabetically to establish deterministic lock acquisition order
-        List<String> sortedSkus = skuQuantities.keySet().stream()
-                .map(String::toUpperCase)
-                .map(String::trim)
+        List<String> sortedSkus = normalizedQuantities.keySet().stream()
                 .sorted()
                 .toList();
 
@@ -178,7 +243,7 @@ public class InventoryService {
                 throw new ResourceNotFoundException("SKU not found in inventory: " + sku);
             }
 
-            int requestedQty = skuQuantities.get(sku);
+            int requestedQty = normalizedQuantities.get(sku);
             inventory.reserve(requestedQty);
             inventoryRepository.save(inventory);
 
@@ -294,15 +359,46 @@ public class InventoryService {
     }
 
     /**
+     * Checks whether the inventory item belongs to a seller associated with the organization.
+     */
+    @Transactional(readOnly = true)
+    public boolean isInventoryAccessibleToOrganization(Inventory inventory, UUID organizationId) {
+        if (inventory == null || organizationId == null) {
+            return false;
+        }
+        if (organizationMembershipRepository == null) {
+            return true;
+        }
+        if (inventory.getSeller() == null || inventory.getSeller().getUser() == null) {
+            return false;
+        }
+        return organizationMembershipRepository
+                .findByOrganizationIdAndUserId(organizationId, inventory.getSeller().getUser().getId())
+                .map(m -> "ACTIVE".equalsIgnoreCase(m.getStatus()))
+                .orElse(false);
+    }
+
+    /**
      * Restocks warehouse inventory when a vendor Purchase Order line references a tracked SKU.
      */
     @Transactional
     public boolean receivePurchaseOrderStock(String sku, int quantity, String poNumber, String performedBy) {
+        return receivePurchaseOrderStock(sku, quantity, poNumber, performedBy, null);
+    }
+
+    /**
+     * Organization-scoped warehouse restock when a Purchase Order line references a tracked SKU.
+     */
+    @Transactional
+    public boolean receivePurchaseOrderStock(String sku, int quantity, String poNumber, String performedBy, UUID organizationId) {
         if (sku == null || sku.isBlank() || quantity <= 0) {
             return false;
         }
         String normalizedSku = sku.toUpperCase().trim();
-        Inventory inventory = inventoryRepository.findBySkuWithLock(normalizedSku).orElse(null);
+        Optional<Inventory> found = (organizationId != null && organizationMembershipRepository != null)
+                ? inventoryRepository.findBySkuAndOrganizationIdWithLock(normalizedSku, organizationId)
+                : inventoryRepository.findBySkuWithLock(normalizedSku);
+        Inventory inventory = found.orElse(null);
         if (inventory == null) {
             return false;
         }

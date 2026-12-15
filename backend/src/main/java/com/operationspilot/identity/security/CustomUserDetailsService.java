@@ -31,9 +31,11 @@ public class CustomUserDetailsService implements UserDetailsService {
         User user = userRepository.findByEmailIgnoreCase(email)
                 .orElseThrow(() -> new UsernameNotFoundException("User not found with email: " + email));
 
-        List<OrganizationMembership> memberships = membershipRepository.findByUserId(user.getId());
-        UUID defaultOrgId = memberships.isEmpty() ? null : memberships.get(0).getOrganizationId();
-        Role effectiveRole = memberships.isEmpty() ? user.getRole() : memberships.get(0).getRole();
+        List<OrganizationMembership> activeMemberships = membershipRepository.findByUserId(user.getId()).stream()
+                .filter(m -> "ACTIVE".equalsIgnoreCase(m.getStatus()))
+                .toList();
+        UUID defaultOrgId = activeMemberships.isEmpty() ? null : activeMemberships.get(0).getOrganizationId();
+        Role effectiveRole = activeMemberships.isEmpty() ? user.getRole() : activeMemberships.get(0).getRole();
 
         return UserPrincipal.create(user, defaultOrgId, effectiveRole);
     }
@@ -43,7 +45,9 @@ public class CustomUserDetailsService implements UserDetailsService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new UsernameNotFoundException("User not found with id: " + userId));
 
-        var membership = membershipRepository.findByOrganizationIdAndUserId(organizationId, userId).orElse(null);
+        var membership = membershipRepository.findByOrganizationIdAndUserId(organizationId, userId)
+                .filter(m -> "ACTIVE".equalsIgnoreCase(m.getStatus()))
+                .orElse(null);
         Role effectiveRole = membership != null ? membership.getRole() : user.getRole();
         return UserPrincipal.create(user, organizationId, effectiveRole);
     }

@@ -747,6 +747,21 @@ public class OperationsPilotEndToEndScenariosTest {
                         .header("Authorization", "Bearer " + orgBOwnerToken))
                 .andExpect(status().isNotFound());
 
+        // Org B OWNER cannot inspect/receive Org A's warehouse SKUs or view Org A commerce orders
+        mockMvc.perform(get("/api/v1/inventory/SKU-AUDIO-PRO-BLK")
+                        .header("Authorization", "Bearer " + orgBOwnerToken))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(get("/api/v1/inventory")
+                        .header("Authorization", "Bearer " + orgBOwnerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").isEmpty());
+
+        mockMvc.perform(get("/api/v1/orders/manage")
+                        .header("Authorization", "Bearer " + orgBOwnerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").isEmpty());
+
         // Org B OWNER is blocked from Platform Super-Admin endpoints (/admin/users, /admin/reports, /admin/categories)
         mockMvc.perform(get("/api/v1/admin/users")
                         .header("Authorization", "Bearer " + orgBOwnerToken))

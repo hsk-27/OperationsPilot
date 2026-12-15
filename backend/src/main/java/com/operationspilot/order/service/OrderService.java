@@ -21,6 +21,7 @@ import com.operationspilot.order.dto.CancelOrderRequest;
 import com.operationspilot.order.dto.CheckoutRequest;
 import com.operationspilot.order.dto.OrderResponse;
 import com.operationspilot.order.repository.OrderRepository;
+import com.operationspilot.organization.repository.OrganizationMembershipRepository;
 import com.operationspilot.payment.domain.PaymentStatus;
 import com.operationspilot.payment.repository.PaymentRepository;
 import com.operationspilot.outbox.service.OutboxService;
@@ -53,6 +54,7 @@ public class OrderService {
     private final IdempotencyService idempotencyService;
     private final ObjectMapper objectMapper;
     private final int reservationTtlMinutes;
+    private OrganizationMembershipRepository organizationMembershipRepository;
 
     public OrderService(OrderRepository orderRepository,
                         CartRepository cartRepository,
@@ -88,6 +90,11 @@ public class OrderService {
         this.idempotencyService = idempotencyService;
         this.objectMapper = objectMapper;
         this.reservationTtlMinutes = reservationTtlMinutes;
+    }
+
+    @Autowired(required = false)
+    public void setOrganizationMembershipRepository(OrganizationMembershipRepository organizationMembershipRepository) {
+        this.organizationMembershipRepository = organizationMembershipRepository;
     }
 
     /**
@@ -255,17 +262,47 @@ public class OrderService {
 
     @Transactional(readOnly = true)
     public OrderResponse getOrderById(UUID orderId, User user) {
+        return getOrderById(orderId, user, null, null);
+    }
+
+    @Transactional(readOnly = true)
+    public OrderResponse getOrderById(UUID orderId, User user, UUID sellerId, UUID organizationId) {
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found: " + orderId));
 
         boolean isAdmin = user.getRole() == Role.ADMIN;
         boolean isOwner = order.getCustomer().getId().equals(user.getId());
-
-        if (!isAdmin && !isOwner) {
-            throw new UnauthorizedException("You are not authorized to view this order");
+        if (isAdmin || isOwner) {
+            return OrderResponse.from(order);
         }
 
-        return OrderResponse.from(order);
+        if (user.getRole() == Role.SELLER && sellerId != null) {
+            boolean sellerParticipates = order.getItems().stream()
+                    .anyMatch(item -> item.getSeller() != null && sellerId.equals(item.getSeller().getId()));
+            if (sellerParticipates) {
+                return OrderResponse.forSeller(order, sellerId);
+            }
+        }
+
+        if ((user.getRole() == Role.OWNER || user.getRole() == Role.OPERATOR) && organizationId != null) {
+            if (organizationMembershipRepository == null || orderHasOrganizationSeller(order, organizationId)) {
+                return OrderResponse.from(order);
+            }
+        }
+
+        throw new UnauthorizedException("You are not authorized to view this order");
+    }
+
+    private boolean orderHasOrganizationSeller(Order order, UUID organizationId) {
+        return order.getItems().stream()
+                .map(OrderItem::getSeller)
+                .filter(Objects::nonNull)
+                .map(seller -> seller.getUser())
+                .filter(Objects::nonNull)
+                .anyMatch(sellerUser -> organizationMembershipRepository
+                        .findByOrganizationIdAndUserId(organizationId, sellerUser.getId())
+                        .map(m -> "ACTIVE".equalsIgnoreCase(m.getStatus()))
+                        .orElse(false));
     }
 
     @Transactional(readOnly = true)
@@ -277,6 +314,12 @@ public class OrderService {
     @Transactional(readOnly = true)
     public Page<OrderResponse> getAllOrders(Pageable pageable) {
         return orderRepository.findAllByOrderByCreatedAtDesc(pageable)
+                .map(OrderResponse::from);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<OrderResponse> getOrganizationOrders(UUID organizationId, Pageable pageable) {
+        return orderRepository.findOrdersContainingOrganization(organizationId, pageable)
                 .map(OrderResponse::from);
     }
 
