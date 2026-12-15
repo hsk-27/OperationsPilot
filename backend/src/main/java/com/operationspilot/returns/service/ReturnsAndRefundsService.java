@@ -373,6 +373,18 @@ public class ReturnsAndRefundsService {
         boolean isAdmin = user.getRole() == Role.ADMIN;
         boolean isOwner = order.getCustomer().getId().equals(user.getId());
         if (!isAdmin && !isOwner) {
+            if (user.getRole() == Role.SELLER) {
+                Seller seller = sellerRepository.findByUserId(user.getId())
+                        .orElseThrow(() -> new UnauthorizedException("You are not authorized to view return requests for this order"));
+                boolean participates = order.getItems().stream()
+                        .anyMatch(item -> item.getSeller() != null && seller.getId().equals(item.getSeller().getId()));
+                if (participates) {
+                    return returnRepository.findByOrderId(orderId).stream()
+                            .filter(r -> r.getSeller().getId().equals(seller.getId()))
+                            .map(ReturnResponse::from)
+                            .toList();
+                }
+            }
             throw new UnauthorizedException("You are not authorized to view return requests for this order");
         }
         return returnRepository.findByOrderId(orderId).stream()
