@@ -281,6 +281,14 @@ public class ReturnsAndRefundsService {
                             + remainingForReturn.amount() + ")");
         }
 
+        // Pre-validate order transition before invoking payment gateway refund
+        BigDecimal newTotalRefunded = totalRefunded.add(request.amount());
+        if (newTotalRefunded.compareTo(order.getTotalAmount()) >= 0
+                && !order.getStatus().canTransitionTo(OrderStatus.REFUNDED)) {
+            throw new BusinessRuleViolationException(
+                    "Order in status " + order.getStatus() + " cannot transition to REFUNDED");
+        }
+
         // Invoke payment gateway refund
         RefundRequest refundReq = new RefundRequest(
                 payment.getId(),
@@ -314,7 +322,6 @@ public class ReturnsAndRefundsService {
         }
 
         // Transition the order only when every order-level refundable amount is accounted for.
-        BigDecimal newTotalRefunded = totalRefunded.add(request.amount());
         if (newTotalRefunded.compareTo(order.getTotalAmount()) >= 0) {
             order.transitionTo(OrderStatus.REFUNDED);
             orderRepository.save(order);
