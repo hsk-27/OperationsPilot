@@ -13,6 +13,7 @@ import { Approvals } from './pages/Approvals';
 import { PurchaseOrders } from './pages/PurchaseOrders';
 import { InvoiceDetailPage } from './pages/InvoiceDetail';
 import { Settings } from './pages/Settings';
+import { Orders } from './pages/Orders';
 import { AppLayout } from './components/layout/AppLayout';
 import type { AuthResponse, User } from './types';
 
@@ -411,4 +412,75 @@ describe('OperationsPilot Frontend UI', () => {
       });
     });
   });
+  it('does not show false Ship button for seller on already-shipped orders', async () => {
+    activeTestUser = {
+      id: 's1',
+      email: 'seller@stockflow.com',
+      firstName: 'Bob',
+      lastName: 'Seller',
+      role: 'SELLER',
+      status: 'ACTIVE',
+      createdAt: '',
+    };
+
+    mockApi.get.mockImplementation((url: string) => {
+      if (url.startsWith('/orders/manage')) {
+        return Promise.resolve({
+          data: {
+            content: [
+              {
+                id: 'ord-1',
+                orderNumber: 'ORD-SHIPPED-1',
+                customerId: 'c1',
+                status: 'SHIPPED',
+                totalAmount: 120,
+                currency: 'USD',
+                shippingAddress: '100 Main St',
+                items: [
+                  {
+                    id: 'item-1',
+                    sellerId: 'seller-1',
+                    storeName: 'Audio Store',
+                    productId: 'prod-1',
+                    sku: 'SKU-1',
+                    productTitle: 'Headphones',
+                    unitPrice: 120,
+                    quantity: 1,
+                    discountAmount: 0,
+                    subtotal: 120,
+                    currency: 'USD',
+                  },
+                ],
+                createdAt: '',
+                updatedAt: '',
+              },
+            ],
+            totalElements: 1,
+          },
+        });
+      }
+      if (url === '/fulfilment/seller') {
+        return Promise.resolve({
+          data: [
+            {
+              id: 'ship-1',
+              orderId: 'ord-1',
+              sellerId: 'seller-1',
+              storeName: 'Audio Store',
+              carrier: 'FedEx',
+              trackingNumber: 'TRK-1',
+              status: 'DISPATCHED',
+              createdAt: '',
+            },
+          ],
+        });
+      }
+      return defaultGetImpl(url);
+    });
+
+    renderWithProviders(<Orders />);
+    expect(await screen.findByText('ORD-SHIPPED-1')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Ship$/i })).toBeNull();
+  });
+
 });

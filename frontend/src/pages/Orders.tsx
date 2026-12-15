@@ -26,20 +26,6 @@ export const Orders: React.FC = () => {
   const isSeller = hasRole(['SELLER']);
   const canFulfil = hasRole(['ADMIN', 'SELLER']);
 
-  const canCreateShipment = (order: Order) => {
-    if (!canFulfil) return false;
-    if (order.status === 'CONFIRMED' || order.status === 'PROCESSING') return true;
-    if (order.status !== 'SHIPPED') return false;
-
-    const shipments = selectedOrder?.id === order.id ? orderShipments : [];
-    if (isSeller) {
-      return !shipments.some(shipment => order.items.some(item => item.sellerId === shipment.sellerId));
-    }
-    const sellerIds = new Set(order.items.map(item => item.sellerId));
-    const dispatchedSellerIds = new Set(shipments.map(shipment => shipment.sellerId));
-    return [...sellerIds].some(sellerId => !dispatchedSellerIds.has(sellerId));
-  };
-
   const [activeTab, setActiveTab] = useState<'orders' | 'returns'>('orders');
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [shipModalOrder, setShipModalOrder] = useState<Order | null>(null);
@@ -76,6 +62,15 @@ export const Orders: React.FC = () => {
     },
   });
 
+  const { data: sellerShipments = [] } = useQuery<Shipment[]>({
+    queryKey: ['seller-shipments'],
+    enabled: isSeller,
+    queryFn: async () => {
+      const res = await api.get<Shipment[]>('/fulfilment/seller');
+      return res.data;
+    },
+  });
+
   const { data: orderShipments = [] } = useQuery<Shipment[]>({
     queryKey: ['shipments', selectedOrder?.id],
     enabled: !!selectedOrder,
@@ -84,6 +79,27 @@ export const Orders: React.FC = () => {
       return res.data;
     },
   });
+
+  const canCreateShipment = (order: Order) => {
+    if (!canFulfil) return false;
+    if (order.status === 'CONFIRMED' || order.status === 'PROCESSING') {
+      if (isSeller) {
+        return !sellerShipments.some((shipment) => shipment.orderId === order.id);
+      }
+      return true;
+    }
+    if (order.status !== 'SHIPPED') return false;
+
+    if (isSeller) {
+      return !sellerShipments.some((shipment) => shipment.orderId === order.id);
+    }
+    if (selectedOrder?.id !== order.id) {
+      return false;
+    }
+    const sellerIds = new Set(order.items.map((item) => item.sellerId));
+    const dispatchedSellerIds = new Set(orderShipments.map((shipment) => shipment.sellerId));
+    return [...sellerIds].some((sellerId) => !dispatchedSellerIds.has(sellerId));
+  };
 
   const payOrderMutation = useMutation({
     mutationFn: async (orderId: string) => {
@@ -120,10 +136,11 @@ export const Orders: React.FC = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['orders'] });
       queryClient.invalidateQueries({ queryKey: ['shipments'] });
+      queryClient.invalidateQueries({ queryKey: ['seller-shipments'] });
       setShipModalOrder(null);
       setNotice('Shipment dispatched cleanly.');
     },
-    onError: (err: any) => setNotice(err.response?.data?.detail || 'Shipment creation failed'),
+    onError: (err: any) => setNotice(extractApiErrorMessage(err, 'Shipment creation failed')),
   });
 
   const markDeliveredMutation = useMutation({
@@ -133,8 +150,10 @@ export const Orders: React.FC = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['orders'] });
       queryClient.invalidateQueries({ queryKey: ['shipments'] });
+      queryClient.invalidateQueries({ queryKey: ['seller-shipments'] });
       setNotice('Shipment confirmed delivered.');
     },
+    onError: (err: any) => setNotice(extractApiErrorMessage(err, 'Unable to confirm delivery')),
   });
 
   const requestReturnMutation = useMutation({
