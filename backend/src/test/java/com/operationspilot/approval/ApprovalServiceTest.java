@@ -299,7 +299,7 @@ public class ApprovalServiceTest {
     }
 
     @Test
-    @DisplayName("Escalating pending approval task reassigns role to ADMIN and records escalation")
+    @DisplayName("Escalating pending approval task reassigns role to OWNER and records escalation")
     public void testEscalateApprovalTask() {
         Invoice inv = new Invoice(tenantId, "INV-ESCALATE-1", UUID.randomUUID());
         inv.setId(UUID.randomUUID());
@@ -312,7 +312,7 @@ public class ApprovalServiceTest {
         ApprovalTaskDto escalated = approvalService.escalate(task.getId(), userId, "Invoice total exceeds department limit");
 
         assertNotNull(escalated);
-        assertEquals("ADMIN", escalated.getAssignedRole());
-        assertEquals("ADMIN", task.getAssignedRole());
+        assertEquals("OWNER", escalated.getAssignedRole());
+        assertEquals("OWNER", task.getAssignedRole());
     }
 }

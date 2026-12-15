@@ -469,7 +469,6 @@ export const WorkflowBuilder: React.FC = () => {
                     className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg"
                   >
                     <option value="APPROVER">APPROVER</option>
-                    <option value="ADMIN">ADMIN</option>
                     <option value="OWNER">OWNER</option>
                   </select>
                 </div>

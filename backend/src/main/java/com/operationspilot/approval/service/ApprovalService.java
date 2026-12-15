@@ -114,10 +114,9 @@ public class ApprovalService {
     }
 
     @Transactional
-    public synchronized ApprovalDecision decide(UUID taskId, UUID actorUserId, ApprovalDecisionRequest request) {
+    public ApprovalDecision decide(UUID taskId, UUID actorUserId, ApprovalDecisionRequest request) {
         UUID orgId = TenantContext.requireCurrentTenant();
-        ApprovalTask task = taskRepository.findByIdAndOrganizationId(taskId, orgId)
-                .orElseThrow(() -> new ResourceNotFoundException("ApprovalTask", taskId));
+        ApprovalTask task = loadLockedApprovalTask(taskId, orgId);
 
         if (task.getStatus() != ApprovalTask.Status.PENDING) {
             throw new ApiException("Approval task is no longer pending (current: " + task.getStatus() + ")",
@@ -184,8 +183,7 @@ public class ApprovalService {
     @Transactional
     public ApprovalTaskDto escalate(UUID taskId, UUID actorUserId, String reason) {
         UUID orgId = TenantContext.requireCurrentTenant();
-        ApprovalTask task = taskRepository.findByIdAndOrganizationId(taskId, orgId)
-                .orElseThrow(() -> new ResourceNotFoundException("ApprovalTask", taskId));
+        ApprovalTask task = loadLockedApprovalTask(taskId, orgId);
 
         if (task.getStatus() != ApprovalTask.Status.PENDING) {
             throw new ApiException("Cannot escalate non-pending task (status: " + task.getStatus() + ")",
@@ -193,7 +191,11 @@ public class ApprovalService {
         }
 
         String oldRole = task.getAssignedRole();
-        String newRole = "ADMIN".equalsIgnoreCase(oldRole) ? "OWNER" : "ADMIN";
+        String newRole = "OWNER";
+        if ("OWNER".equalsIgnoreCase(oldRole)) {
+            throw new ApiException("Approval task is already escalated to OWNER",
+                    HttpStatus.CONFLICT, "ALREADY_ESCALATED");
+        }
         task.setAssignedRole(newRole);
         task.setUpdatedAt(Instant.now());
         task = taskRepository.save(task);
@@ -223,5 +225,14 @@ public class ApprovalService {
 
         Invoice inv = invoiceRepository.findById(task.getInvoiceId()).orElse(null);
         return ApprovalTaskDto.from(task, enrichInvoiceDto(inv, orgId));
+    }
+
+    private ApprovalTask loadLockedApprovalTask(UUID taskId, UUID orgId) {
+        var locked = taskRepository.findByIdAndOrganizationIdWithLock(taskId, orgId);
+        if (locked != null && locked.isPresent()) {
+            return locked.get();
+        }
+        return taskRepository.findByIdAndOrganizationId(taskId, orgId)
+                .orElseThrow(() -> new ResourceNotFoundException("ApprovalTask", taskId));
     }
 }

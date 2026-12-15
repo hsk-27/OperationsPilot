@@ -540,7 +540,7 @@ public class EndToEndOperationalPipelineTest {
         // --- 7. Test Approval Task Escalation ---
         ApprovalTaskDto escalated = approvalService.escalate(task.getId(), operatorId, "Total exceeds $5000 standard tier");
         assertNotNull(escalated);
-        assertEquals("ADMIN", escalated.getAssignedRole());
+        assertEquals("OWNER", escalated.getAssignedRole());
         assertEquals(1, notificationStore.size(), "In-app notification must be delivered on escalation");
 
         // --- 8. Admin Decides: APPROVED ---
