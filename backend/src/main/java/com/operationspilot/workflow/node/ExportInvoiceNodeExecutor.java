@@ -43,6 +43,10 @@ public class ExportInvoiceNodeExecutor implements WorkflowNodeExecutor {
                 : "ERP_SIMULATOR";
 
         ExportRecord record = exportService.exportInvoice(invoice.getId(), format, destination);
+        if (!"COMPLETED".equalsIgnoreCase(record.getStatus())) {
+            String err = record.getErrorMessage() != null ? record.getErrorMessage() : "Export finished with status " + record.getStatus();
+            return NodeExecutionResult.failed("Export failed: " + err);
+        }
         String snapshot = String.format("{\"exportId\":\"%s\",\"format\":\"%s\",\"status\":\"%s\"}",
                 record.getId(), record.getExportFormat(), record.getStatus());
 

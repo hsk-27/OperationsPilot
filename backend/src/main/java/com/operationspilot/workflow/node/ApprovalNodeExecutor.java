@@ -3,11 +3,13 @@ package com.operationspilot.workflow.node;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.operationspilot.approval.entity.ApprovalTask;
 import com.operationspilot.approval.repository.ApprovalTaskRepository;
+import com.operationspilot.audit.service.AuditService;
 import com.operationspilot.invoice.entity.ApprovalStatus;
 import com.operationspilot.invoice.entity.Invoice;
 import com.operationspilot.invoice.entity.ProcessingStatus;
 import com.operationspilot.invoice.repository.InvoiceRepository;
 import com.operationspilot.workflow.model.NodeType;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -18,10 +20,16 @@ public class ApprovalNodeExecutor implements WorkflowNodeExecutor {
 
     private final ApprovalTaskRepository approvalTaskRepository;
     private final InvoiceRepository invoiceRepository;
+    private AuditService auditService;
 
     public ApprovalNodeExecutor(ApprovalTaskRepository approvalTaskRepository, InvoiceRepository invoiceRepository) {
         this.approvalTaskRepository = approvalTaskRepository;
         this.invoiceRepository = invoiceRepository;
+    }
+
+    @Autowired(required = false)
+    public void setAuditService(AuditService auditService) {
+        this.auditService = auditService;
     }
 
     @Override
@@ -35,9 +43,20 @@ public class ApprovalNodeExecutor implements WorkflowNodeExecutor {
                 .orElseThrow(() -> new IllegalArgumentException("Invoice not found: " + context.getInvoiceId()));
 
         if (configuration != null && configuration.path("autoApprove").asBoolean(false)) {
+            String previousStatus = invoice.getApprovalStatus() != null ? invoice.getApprovalStatus().name() : "NOT_REQUIRED";
             invoice.setApprovalStatus(ApprovalStatus.APPROVED);
             invoice.setProcessingStatus(ProcessingStatus.APPROVED);
             invoiceRepository.save(invoice);
+            if (auditService != null) {
+                auditService.recordSystemEvent(
+                        context.getOrganizationId(),
+                        "APPROVAL_AUTO_APPROVED",
+                        "INVOICE",
+                        invoice.getId().toString(),
+                        previousStatus,
+                        "APPROVED"
+                );
+            }
             return NodeExecutionResult.completed("{\"approvalStatus\":\"APPROVED\",\"mode\":\"AUTOMATIC\"}");
         }
 
