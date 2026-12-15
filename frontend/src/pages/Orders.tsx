@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../api/client';
+import { extractApiErrorMessage } from '../api/errors';
 import { useAuth } from '../context/AuthContext';
 import {
   Order,
@@ -93,7 +94,7 @@ export const Orders: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['inventory'] });
       setNotice('Payment captured and order confirmed.');
     },
-    onError: (err: any) => setNotice(err.response?.data?.detail || 'Payment initiation failed'),
+    onError: (err: any) => setNotice(extractApiErrorMessage(err, 'Payment initiation failed')),
   });
 
   const cancelOrderMutation = useMutation({
@@ -105,7 +106,7 @@ export const Orders: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['inventory'] });
       setNotice('Order cancelled and reserved stock released.');
     },
-    onError: (err: any) => setNotice(err.response?.data?.detail || 'Unable to cancel order'),
+    onError: (err: any) => setNotice(extractApiErrorMessage(err, 'Unable to cancel order')),
   });
 
   const createShipmentMutation = useMutation({
@@ -150,7 +151,7 @@ export const Orders: React.FC = () => {
       setReturnModalOrder(null);
       setNotice('Return request submitted.');
     },
-    onError: (err: any) => setNotice(err.response?.data?.detail || 'Return request failed'),
+    onError: (err: any) => setNotice(extractApiErrorMessage(err, 'Return request failed')),
   });
 
   const processReturnMutation = useMutation({
@@ -186,7 +187,7 @@ export const Orders: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['inventory'] });
       setNotice('Return workflow updated.');
     },
-    onError: (err: any) => setNotice(err.response?.data?.detail || 'Action failed'),
+    onError: (err: any) => setNotice(extractApiErrorMessage(err, 'Action failed')),
   });
 
   const statusBadge = (status: string) => {

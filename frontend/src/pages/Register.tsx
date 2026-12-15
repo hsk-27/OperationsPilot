@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { extractApiErrorMessage } from '../api/errors';
 import { ShieldCheck, ArrowRight, AlertCircle, Lock, Mail, Building2, User } from 'lucide-react';
 
 export const Register: React.FC = () => {
@@ -28,7 +29,7 @@ export const Register: React.FC = () => {
       });
       navigate('/dashboard');
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Registration failed. Please check the details provided.');
+      setError(extractApiErrorMessage(err, 'Registration failed. Please check the details provided.'));
     } finally {
       setLoading(false);
     }

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../api/client';
+import { extractApiErrorMessage } from '../api/errors';
 import { OrganizationSettings, IntegrationConfig, ApiResponse } from '../types';
 import {
   Settings as SettingsIcon,
@@ -82,7 +83,7 @@ export const Settings: React.FC = () => {
       setTimeout(() => setSaveSuccess(null), 4000);
     },
     onError: (err: any) => {
-      setSaveError(err.response?.data?.message || 'Failed to update settings');
+      setSaveError(extractApiErrorMessage(err, 'Failed to update settings'));
     },
   });
 
@@ -126,7 +127,7 @@ export const Settings: React.FC = () => {
       });
     },
     onError: (err: any) => {
-      setIntegrationError(err.response?.data?.detail || err.response?.data?.message || 'Failed to create integration');
+      setIntegrationError(extractApiErrorMessage(err, 'Failed to create integration'));
     },
   });
 
@@ -175,7 +176,7 @@ export const Settings: React.FC = () => {
       setIntegrationError(null);
     },
     onError: (err: any) => {
-      setIntegrationError(err.response?.data?.detail || err.response?.data?.message || 'Failed to update integration');
+      setIntegrationError(extractApiErrorMessage(err, 'Failed to update integration'));
     },
   });
 
@@ -200,7 +201,7 @@ export const Settings: React.FC = () => {
       setTimeout(() => setTestResult(null), 6000);
     },
     onError: (err: any) => {
-      setIntegrationError(err.response?.data?.detail || err.response?.data?.message || 'Integration test request failed');
+      setIntegrationError(extractApiErrorMessage(err, 'Integration test request failed'));
       setTestingId(null);
     },
   });

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import api from '../api/client';
+import { extractApiErrorMessage } from '../api/errors';
 import { ApprovalTask, PagedResponse, ApiResponse } from '../types';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -54,7 +55,7 @@ export const Approvals: React.FC = () => {
       setActionError(null);
     },
     onError: (err: any) => {
-      setActionError(err.response?.data?.message || 'Failed to submit approval decision');
+      setActionError(extractApiErrorMessage(err, 'Failed to submit approval decision'));
     },
   });
 
@@ -71,7 +72,7 @@ export const Approvals: React.FC = () => {
       setActionError(null);
     },
     onError: (err: any) => {
-      setActionError(err.response?.data?.message || 'Failed to escalate approval task');
+      setActionError(extractApiErrorMessage(err, 'Failed to escalate approval task'));
     },
   });
 

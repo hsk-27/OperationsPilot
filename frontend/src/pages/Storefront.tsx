@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import api from '../api/client';
+import { extractApiErrorMessage } from '../api/errors';
 import { useAuth } from '../context/AuthContext';
 import {
   Product,
@@ -82,7 +83,7 @@ export const Storefront: React.FC = () => {
       setErrorNotice(null);
     },
     onError: (err: any) => {
-      setErrorNotice(err.response?.data?.detail || err.response?.data?.message || 'Unable to add item to cart');
+      setErrorNotice(extractApiErrorMessage(err, 'Unable to add item to cart'));
     },
   });
 
@@ -127,7 +128,7 @@ export const Storefront: React.FC = () => {
       setErrorNotice(null);
     },
     onError: (err: any) => {
-      setErrorNotice(err.response?.data?.detail || err.response?.data?.message || 'Checkout failed');
+      setErrorNotice(extractApiErrorMessage(err, 'Checkout failed'));
     },
   });
 
@@ -154,7 +155,7 @@ export const Storefront: React.FC = () => {
       });
     },
     onError: (err: any) => {
-      setErrorNotice(err.response?.data?.detail || err.response?.data?.message || 'Failed to publish product');
+      setErrorNotice(extractApiErrorMessage(err, 'Failed to publish product'));
     },
   });
 

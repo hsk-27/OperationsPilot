@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../api/client';
+import { extractApiErrorMessage } from '../api/errors';
 import { PurchaseOrder, PagedResponse, ApiResponse, Supplier } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { Plus, Search, Calendar, ChevronDown, ChevronRight, X, ChevronLeft, PackageCheck } from 'lucide-react';
@@ -62,7 +63,7 @@ export const PurchaseOrders: React.FC = () => {
       setError(null);
     },
     onError: (err: any) => {
-      setError(err.response?.data?.message || 'Failed to create purchase order');
+      setError(extractApiErrorMessage(err, 'Failed to create purchase order'));
     },
   });
 
@@ -79,7 +80,7 @@ export const PurchaseOrders: React.FC = () => {
       setTimeout(() => setReceiveNotice(null), 6000);
     },
     onError: (err: any) => {
-      setReceiveNotice(err.response?.data?.detail || err.response?.data?.message || 'Unable to receive PO');
+      setReceiveNotice(extractApiErrorMessage(err, 'Unable to receive PO'));
     },
   });
 

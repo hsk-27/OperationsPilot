@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../api/client';
+import { extractApiErrorMessage } from '../api/errors';
 import {
   WorkflowDefinition,
   WorkflowVersion,
@@ -127,7 +128,7 @@ export const WorkflowBuilder: React.FC = () => {
       setPublishMessage(`Workflow draft "${created?.name}" created. Validate and Publish when ready.`);
     },
     onError: (err: any) => {
-      setCreateError(err.response?.data?.detail || err.response?.data?.message || 'Failed to create workflow draft');
+      setCreateError(extractApiErrorMessage(err, 'Failed to create workflow draft'));
     },
   });
 
@@ -143,7 +144,7 @@ export const WorkflowBuilder: React.FC = () => {
     onError: (err: any) => {
       setValidationReport({
         valid: false,
-        errors: [err.response?.data?.message || 'Validation request failed'],
+        errors: [extractApiErrorMessage(err, 'Validation request failed')],
         warnings: [],
       });
     },
@@ -166,7 +167,7 @@ export const WorkflowBuilder: React.FC = () => {
     onError: (err: any) => {
       setValidationReport({
         valid: false,
-        errors: [err.response?.data?.message || 'Publishing failed'],
+        errors: [extractApiErrorMessage(err, 'Publishing failed')],
         warnings: [],
       });
     },
