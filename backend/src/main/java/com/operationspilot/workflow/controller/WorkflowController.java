@@ -24,10 +24,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @RestController
@@ -35,6 +38,8 @@ import java.util.UUID;
 @PreAuthorize("hasAnyRole('OWNER', 'ADMIN', 'OPERATOR', 'APPROVER', 'VIEWER')")
 @Tag(name = "Workflows", description = "Workflow visual graph construction, validation, publishing, and versioning")
 public class WorkflowController {
+
+    private static final Set<String> ALLOWED_WORKFLOW_STATUSES = Set.of("DRAFT", "ACTIVE", "INACTIVE", "ARCHIVED");
 
     private final WorkflowDefinitionRepository definitionRepository;
     private final WorkflowVersionRepository versionRepository;
@@ -59,14 +64,14 @@ public class WorkflowController {
     @Operation(summary = "List workflows for current organization")
     public ResponseEntity<ApiResponse<PagedResponse<WorkflowDefinition>>> getWorkflows(
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         return ResponseEntity.ok(ApiResponse.success(PagedResponse.from(definitionRepository.findByOrganizationId(orgId, pageable))));
     }
 
     @GetMapping("/{id}")
     @Operation(summary = "Get workflow definition and active graph")
     public ResponseEntity<ApiResponse<Map<String, Object>>> getWorkflow(@PathVariable UUID id) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         WorkflowDefinition def = definitionRepository.findByIdAndOrganizationId(id, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("WorkflowDefinition", id));
 
@@ -85,8 +90,9 @@ public class WorkflowController {
     public ResponseEntity<ApiResponse<WorkflowDefinition>> createWorkflow(
             @RequestBody Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal) {
-        UUID orgId = TenantContext.getCurrentTenant();
-        String name = body.getOrDefault("name", "New Pipeline");
+        UUID orgId = TenantContext.requireCurrentTenant();
+        String rawName = body.getOrDefault("name", "New Pipeline");
+        String name = rawName != null && !rawName.isBlank() ? rawName.trim() : "New Pipeline";
         String desc = body.getOrDefault("description", "");
 
         WorkflowDefinition def = new WorkflowDefinition(orgId, name, desc, principal.getId());
@@ -107,13 +113,14 @@ public class WorkflowController {
     }
 
     @PostMapping("/{id}/publish")
+    @Transactional
     @PreAuthorize("hasRole('OWNER') or hasRole('ADMIN')")
     @Operation(summary = "Publish immutable workflow version")
     public ResponseEntity<ApiResponse<WorkflowVersion>> publishWorkflow(
             @PathVariable UUID id,
             @RequestBody WorkflowGraph graph,
             @AuthenticationPrincipal UserPrincipal principal) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         WorkflowDefinition def = definitionRepository.findByIdAndOrganizationId(id, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("WorkflowDefinition", id));
 
@@ -134,7 +141,9 @@ public class WorkflowController {
             version.setValidationResultJson(reportJson);
             version = versionRepository.save(version);
 
+            deactivateOtherActiveWorkflows(orgId, def.getId());
             def.setStatus("ACTIVE");
+            def.setUpdatedAt(Instant.now());
             definitionRepository.save(def);
 
             return ResponseEntity.ok(ApiResponse.success("Workflow version published successfully", version));
@@ -147,38 +156,60 @@ public class WorkflowController {
     @GetMapping("/{id}/versions")
     @Operation(summary = "Get published version history for a workflow")
     public ResponseEntity<ApiResponse<List<WorkflowVersion>>> getVersions(@PathVariable UUID id) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         WorkflowDefinition def = definitionRepository.findByIdAndOrganizationId(id, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("WorkflowDefinition", id));
         return ResponseEntity.ok(ApiResponse.success(versionRepository.findByWorkflowDefinitionIdOrderByVersionNumberDesc(def.getId())));
     }
 
     @PutMapping("/{id}")
+    @Transactional
     @PreAuthorize("hasRole('OWNER') or hasRole('ADMIN')")
     @Operation(summary = "Update workflow definition details (name, description, status)")
     public ResponseEntity<ApiResponse<WorkflowDefinition>> updateWorkflow(
             @PathVariable UUID id,
             @RequestBody Map<String, String> body) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         WorkflowDefinition def = definitionRepository.findByIdAndOrganizationId(id, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("WorkflowDefinition", id));
 
-        if (body.containsKey("name")) def.setName(body.get("name"));
+        if (body.containsKey("name")) {
+            String updatedName = body.get("name");
+            if (updatedName == null || updatedName.isBlank()) {
+                throw new ApiException("Workflow name cannot be blank", HttpStatus.BAD_REQUEST, "INVALID_WORKFLOW_NAME");
+            }
+            def.setName(updatedName.trim());
+        }
         if (body.containsKey("description")) def.setDescription(body.get("description"));
-        if (body.containsKey("status")) def.setStatus(body.get("status"));
+        if (body.containsKey("status")) {
+            String rawStatus = body.get("status");
+            String normalizedStatus = rawStatus != null ? rawStatus.trim().toUpperCase() : "";
+            if (!ALLOWED_WORKFLOW_STATUSES.contains(normalizedStatus)) {
+                throw new ApiException("Unsupported workflow status: " + rawStatus, HttpStatus.BAD_REQUEST, "INVALID_WORKFLOW_STATUS");
+            }
+            if ("ACTIVE".equals(normalizedStatus)) {
+                if (versionRepository.findByWorkflowDefinitionIdOrderByVersionNumberDesc(def.getId()).isEmpty()) {
+                    throw new ApiException("Cannot activate a workflow without a published version", HttpStatus.BAD_REQUEST, "NO_WORKFLOW_VERSION");
+                }
+                deactivateOtherActiveWorkflows(orgId, def.getId());
+            }
+            def.setStatus(normalizedStatus);
+        }
 
+        def.setUpdatedAt(Instant.now());
         def = definitionRepository.save(def);
         return ResponseEntity.ok(ApiResponse.success("Workflow updated successfully", def));
     }
 
     @PostMapping("/{id}/rollback/{versionId}")
+    @Transactional
     @PreAuthorize("hasRole('OWNER') or hasRole('ADMIN')")
     @Operation(summary = "Rollback workflow definition to a prior published version")
     public ResponseEntity<ApiResponse<WorkflowVersion>> rollbackWorkflow(
             @PathVariable UUID id,
             @PathVariable UUID versionId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         WorkflowDefinition def = definitionRepository.findByIdAndOrganizationId(id, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("WorkflowDefinition", id));
 
@@ -196,7 +227,9 @@ public class WorkflowController {
         rolledBackVersion.setValidationResultJson(targetVersion.getValidationResultJson());
         rolledBackVersion = versionRepository.save(rolledBackVersion);
 
+        deactivateOtherActiveWorkflows(orgId, def.getId());
         def.setStatus("ACTIVE");
+        def.setUpdatedAt(Instant.now());
         definitionRepository.save(def);
 
         return ResponseEntity.ok(ApiResponse.success("Workflow rolled back to version " + targetVersion.getVersionNumber() + " as v" + newVersionNum, rolledBackVersion));
@@ -212,8 +245,23 @@ public class WorkflowController {
         if (invoiceIdStr == null || invoiceIdStr.isBlank()) {
             throw new ApiException("invoiceId is required", HttpStatus.BAD_REQUEST, "MISSING_INVOICE_ID");
         }
-        UUID invoiceId = UUID.fromString(invoiceIdStr.trim());
+        UUID invoiceId;
+        try {
+            invoiceId = UUID.fromString(invoiceIdStr.trim());
+        } catch (IllegalArgumentException ex) {
+            throw new ApiException("Invalid invoiceId UUID format", HttpStatus.BAD_REQUEST, "INVALID_INVOICE_ID");
+        }
         WorkflowExecution execution = workflowEngineService.startWorkflow(id, invoiceId);
         return ResponseEntity.ok(ApiResponse.success("Workflow execution started", execution));
+    }
+
+    private void deactivateOtherActiveWorkflows(UUID orgId, UUID keepWorkflowId) {
+        for (WorkflowDefinition active : definitionRepository.findAllByOrganizationIdAndStatus(orgId, "ACTIVE")) {
+            if (!active.getId().equals(keepWorkflowId)) {
+                active.setStatus("INACTIVE");
+                active.setUpdatedAt(Instant.now());
+                definitionRepository.save(active);
+            }
+        }
     }
 }

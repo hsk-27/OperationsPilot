@@ -94,7 +94,8 @@ public class WorkflowEngineService {
 
         cancelOpenWorkForInvoice(invoice.getId(), "Restarted/reprocessed invoice workflow");
 
-        WorkflowDefinition def = definitionRepository.findByOrganizationIdAndStatus(orgId, "ACTIVE")
+        WorkflowDefinition def = definitionRepository.findFirstByOrganizationIdAndStatusOrderByUpdatedAtDesc(orgId, "ACTIVE")
+                .or(() -> definitionRepository.findByOrganizationIdAndStatus(orgId, "ACTIVE"))
                 .orElseGet(() -> seedDefaultWorkflowForOrganization(orgId, null));
 
         WorkflowVersion version = versionRepository.findByWorkflowDefinitionIdOrderByVersionNumberDesc(def.getId())
@@ -617,8 +618,12 @@ public class WorkflowEngineService {
         WorkflowGraph graph = new WorkflowGraph(nodes, edges);
         try {
             String json = objectMapper.writeValueAsString(graph);
+            WorkflowValidationService.ValidationReport report = validationService != null
+                    ? validationService.validate(graph)
+                    : new WorkflowValidationService.ValidationReport(true, Collections.emptyList(), Collections.emptyList());
+            String validationJson = objectMapper.writeValueAsString(report);
             WorkflowVersion version = new WorkflowVersion(def.getId(), 1, json, createdBy);
-            version.setValidationResultJson("{\"valid\":true,\"errors\":[]}");
+            version.setValidationResultJson(validationJson);
             versionRepository.save(version);
         } catch (Exception e) {
             throw new RuntimeException("Failed to serialize default workflow graph", e);

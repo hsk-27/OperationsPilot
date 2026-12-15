@@ -785,6 +785,50 @@ public class OperationsPilotEndToEndScenariosTest {
                         .header("Authorization", "Bearer " + orgBOwnerToken))
                 .andExpect(status().isUnprocessableEntity());
 
+        // Publishing two workflows in Org B automatically keeps only the latest published workflow ACTIVE
+        String wfGraph = """
+                {"nodes":[
+                  {"id":"start-1","type":"START","label":"Start"},
+                  {"id":"end-1","type":"END","label":"End"}
+                ],"edges":[
+                  {"id":"e1","source":"start-1","target":"end-1"}
+                ]}""";
+        MvcResult wf1Res = mockMvc.perform(post("/api/v1/workflows")
+                        .header("Authorization", "Bearer " + orgBOwnerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("name", "WF One " + code, "description", "First"))))
+                .andExpect(status().isOk())
+                .andReturn();
+        String wf1Id = objectMapper.readTree(wf1Res.getResponse().getContentAsString()).path("data").path("id").asText();
+        mockMvc.perform(post("/api/v1/workflows/" + wf1Id + "/publish")
+                        .header("Authorization", "Bearer " + orgBOwnerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(wfGraph))
+                .andExpect(status().isOk());
+
+        MvcResult wf2Res = mockMvc.perform(post("/api/v1/workflows")
+                        .header("Authorization", "Bearer " + orgBOwnerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("name", "WF Two " + code, "description", "Second"))))
+                .andExpect(status().isOk())
+                .andReturn();
+        String wf2Id = objectMapper.readTree(wf2Res.getResponse().getContentAsString()).path("data").path("id").asText();
+        mockMvc.perform(post("/api/v1/workflows/" + wf2Id + "/publish")
+                        .header("Authorization", "Bearer " + orgBOwnerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(wfGraph))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/workflows/" + wf1Id)
+                        .header("Authorization", "Bearer " + orgBOwnerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.definition.status").value("INACTIVE"));
+
+        mockMvc.perform(get("/api/v1/workflows/" + wf2Id)
+                        .header("Authorization", "Bearer " + orgBOwnerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.definition.status").value("ACTIVE"));
+
         // Org B OWNER is blocked from Platform Super-Admin endpoints (/admin/users, /admin/reports, /admin/categories)
         mockMvc.perform(get("/api/v1/admin/users")
                         .header("Authorization", "Bearer " + orgBOwnerToken))

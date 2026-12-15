@@ -44,14 +44,14 @@ public class ExecutionController {
     @Operation(summary = "List executions for current organization")
     public ResponseEntity<ApiResponse<PagedResponse<WorkflowExecution>>> getExecutions(
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         return ResponseEntity.ok(ApiResponse.success(PagedResponse.from(executionRepository.findByOrganizationId(orgId, pageable))));
     }
 
     @GetMapping("/{executionId}")
     @Operation(summary = "Get execution summary")
     public ResponseEntity<ApiResponse<WorkflowExecution>> getExecution(@PathVariable UUID executionId) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         WorkflowExecution execution = executionRepository.findByIdAndOrganizationId(executionId, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("WorkflowExecution", executionId));
         return ResponseEntity.ok(ApiResponse.success(execution));
@@ -60,7 +60,7 @@ public class ExecutionController {
     @GetMapping("/{executionId}/nodes")
     @Operation(summary = "Get node execution timeline for inspector")
     public ResponseEntity<ApiResponse<List<WorkflowNodeExecution>>> getNodeExecutions(@PathVariable UUID executionId) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         executionRepository.findByIdAndOrganizationId(executionId, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("WorkflowExecution", executionId));
 

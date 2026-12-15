@@ -156,6 +156,7 @@ export const WorkflowBuilder: React.FC = () => {
       return res.data.data;
     },
     onSuccess: (version) => {
+      queryClient.invalidateQueries({ queryKey: ['workflows-list'] });
       queryClient.invalidateQueries({ queryKey: ['workflow-detail', selectedWorkflowId] });
       const versionNumber = version?.versionNumber ?? 1;
       setPublishMessage(`Version ${versionNumber} successfully published and activated!`);
