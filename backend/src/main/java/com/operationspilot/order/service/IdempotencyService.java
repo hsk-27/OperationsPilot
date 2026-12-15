@@ -10,6 +10,7 @@ import com.operationspilot.order.domain.IdempotencyStatus;
 import com.operationspilot.order.repository.IdempotencyRecordRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -74,19 +75,28 @@ public class IdempotencyService {
 
         if (existingOpt.isPresent()) {
             IdempotencyRecord existing = existingOpt.get();
+            if (existing.getExpiresAt() != null && existing.getExpiresAt().isBefore(Instant.now())) {
+                idempotencyRepository.delete(existing);
+                idempotencyRepository.flush();
+            } else {
+                if (!existing.getRequestHash().equals(payloadHash)) {
+                    throw new BusinessRuleViolationException(
+                            "Idempotency key '" + key + "' was previously used with a different request payload.");
+                }
 
-            if (!existing.getRequestHash().equals(payloadHash)) {
-                throw new BusinessRuleViolationException(
-                        "Idempotency key '" + key + "' was previously used with a different request payload.");
+                if (existing.getStatus() == IdempotencyStatus.PROCESSING) {
+                    throw new ConflictException(
+                            "An operation with idempotency key '" + key + "' is currently in progress. Please retry shortly.");
+                }
+
+                if (existing.getResponseBody() != null && !existing.getResponseBody().isBlank()) {
+                    log.info("Idempotent request detected for key {}. Returning cached outcome.", key);
+                    return Optional.of(existing.getResponseBody());
+                }
+
+                idempotencyRepository.delete(existing);
+                idempotencyRepository.flush();
             }
-
-            if (existing.getStatus() == IdempotencyStatus.PROCESSING) {
-                throw new ConflictException(
-                        "An operation with idempotency key '" + key + "' is currently in progress. Please retry shortly.");
-            }
-
-            log.info("Idempotent request detected for key {}. Returning cached outcome.", key);
-            return Optional.ofNullable(existing.getResponseBody());
         }
 
         // Reserve key in PROCESSING status
@@ -97,7 +107,12 @@ public class IdempotencyService {
                 payloadHash,
                 Instant.now().plusSeconds(86400) // 24-hour TTL
         );
-        idempotencyRepository.save(record);
+        try {
+            idempotencyRepository.saveAndFlush(record);
+        } catch (DataIntegrityViolationException ex) {
+            throw new ConflictException(
+                    "An operation with idempotency key '" + key + "' is currently in progress. Please retry shortly.");
+        }
         return Optional.empty();
     }
 

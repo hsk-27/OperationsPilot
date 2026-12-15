@@ -70,6 +70,10 @@ public class IdempotencyRecord {
         return responseBody;
     }
 
+    public Instant getExpiresAt() {
+        return expiresAt;
+    }
+
     public void markCompleted(int statusCode, String responseBody) {
         this.status = IdempotencyStatus.COMPLETED;
         this.responseStatusCode = statusCode;

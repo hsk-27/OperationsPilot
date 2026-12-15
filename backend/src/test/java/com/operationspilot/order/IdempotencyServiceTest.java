@@ -51,7 +51,25 @@ class IdempotencyServiceTest {
         Optional<String> cached = idempotencyService.acquireOrVerify("key-123", user, request);
 
         assertThat(cached).isEmpty();
-        verify(idempotencyRepository).save(any(IdempotencyRecord.class));
+        verify(idempotencyRepository).saveAndFlush(any(IdempotencyRecord.class));
+    }
+
+    @Test
+    @DisplayName("Should replace expired idempotency record cleanly")
+    void shouldReplaceExpiredKey() {
+        CheckoutRequest request = new CheckoutRequest("100 Market St");
+        String hash = idempotencyService.hashPayload(request);
+        IdempotencyRecord expired = new IdempotencyRecord(UUID.randomUUID(), "key-exp", user, hash, Instant.now().minusSeconds(60));
+        expired.markCompleted(201, "{\"orderId\":\"old\"}");
+
+        when(idempotencyRepository.findByIdempotencyKeyAndUserId("key-exp", user.getId())).thenReturn(Optional.of(expired));
+
+        Optional<String> cached = idempotencyService.acquireOrVerify("key-exp", user, request);
+
+        assertThat(cached).isEmpty();
+        verify(idempotencyRepository).delete(expired);
+        verify(idempotencyRepository).flush();
+        verify(idempotencyRepository).saveAndFlush(any(IdempotencyRecord.class));
     }
 
     @Test
