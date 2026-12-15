@@ -19,8 +19,8 @@ public interface ProductRepository extends JpaRepository<Product, UUID> {
            "AND (:categoryId IS NULL OR p.category.id = :categoryId) " +
            "AND (:minPrice IS NULL OR p.price >= :minPrice) " +
            "AND (:maxPrice IS NULL OR p.price <= :maxPrice) " +
-           "AND (:query IS NULL OR LOWER(p.title) LIKE LOWER(CONCAT('%', :query, '%')) " +
-           "     OR LOWER(p.description) LIKE LOWER(CONCAT('%', :query, '%')))")
+           "AND (:query IS NULL OR LOWER(p.title) LIKE CONCAT('%', LOWER(CAST(:query AS String)), '%') " +
+           "     OR LOWER(COALESCE(p.description, '')) LIKE CONCAT('%', LOWER(CAST(:query AS String)), '%'))")
     Page<Product> searchPublicCatalog(@Param("categoryId") UUID categoryId,
                                       @Param("minPrice") BigDecimal minPrice,
                                       @Param("maxPrice") BigDecimal maxPrice,
