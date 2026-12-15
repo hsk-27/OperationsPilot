@@ -478,8 +478,16 @@ export const WorkflowBuilder: React.FC = () => {
                   <label className="block font-semibold text-slate-700 mb-1">Timeout Deadline (Hours)</label>
                   <input
                     type="number"
-                    value={Number(selectedNode.config?.deadlineHours || 48)}
-                    onChange={(e) => handleUpdateNodeConfig('deadlineHours', parseInt(e.target.value) || 24)}
+                    min={0}
+                    value={
+                      Number.isFinite(Number(selectedNode.config?.deadlineHours)) && selectedNode.config?.deadlineHours !== undefined
+                        ? Number(selectedNode.config?.deadlineHours)
+                        : 48
+                    }
+                    onChange={(e) => {
+                      const parsed = Number.parseInt(e.target.value, 10);
+                      handleUpdateNodeConfig('deadlineHours', Number.isFinite(parsed) && parsed >= 0 ? parsed : 24);
+                    }}
                     className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg"
                   />
                 </div>
