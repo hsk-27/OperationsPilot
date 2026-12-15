@@ -139,7 +139,7 @@ public class WorkflowEngineService {
 
     @Transactional
     public void executeNodeStep(WorkflowExecution execution, WorkflowGraph graph, WorkflowNode node, Map<String, Object> contextData) {
-        executeNodeStepInternal(execution, graph, node, contextData, new HashSet<>());
+        executeNodeStepInternal(execution, graph, node, contextData, new HashSet<>(), new HashSet<>());
     }
 
     private void executeNodeStepInternal(
@@ -147,8 +147,9 @@ public class WorkflowEngineService {
             WorkflowGraph graph,
             WorkflowNode node,
             Map<String, Object> contextData,
-            Set<String> visitedInRun) {
-        if (!visitedInRun.add(node.getId())) {
+            Set<String> activePath,
+            Set<String> completedInRun) {
+        if (!activePath.add(node.getId())) {
             execution.setStatus(WorkflowExecution.Status.FAILED);
             execution.setErrorCode("WORKFLOW_CYCLE_DETECTED");
             execution.setErrorMessage("Cycle detected during execution at node " + node.getId());
@@ -156,80 +157,90 @@ public class WorkflowEngineService {
             executionRepository.save(execution);
             return;
         }
-
-        List<WorkflowNodeExecution> rawAttempts =
-                nodeExecutionRepository.findByWorkflowExecutionIdAndNodeIdOrderByAttemptNumberAsc(execution.getId(), node.getId());
-        List<WorkflowNodeExecution> priorAttempts = rawAttempts != null ? rawAttempts : Collections.emptyList();
-        WorkflowNodeExecution latestAttempt = priorAttempts.isEmpty() ? null : priorAttempts.get(priorAttempts.size() - 1);
-        if (latestAttempt != null && latestAttempt.getStatus() == WorkflowNodeExecution.Status.COMPLETED) {
-            advanceOutgoingNodes(execution, graph, node, contextData, null, visitedInRun);
-            return;
-        }
-
-        int attemptNumber = priorAttempts.stream()
-                .mapToInt(WorkflowNodeExecution::getAttemptNumber)
-                .max()
-                .orElse(0) + 1;
-        String idempotencyKey = String.format("%s-%s-%d", execution.getId(), node.getId(), attemptNumber);
-        WorkflowNodeExecution nodeExec = new WorkflowNodeExecution(execution.getId(), node.getId(), node.getType().name(), idempotencyKey);
-        nodeExec.setAttemptNumber(attemptNumber);
-        nodeExec.setStatus(WorkflowNodeExecution.Status.RUNNING);
-        nodeExec.setStartedAt(Instant.now());
-        nodeExec = nodeExecutionRepository.save(nodeExec);
-
-        WorkflowNodeExecutor executor = executorRegistry.getExecutor(node.getType());
-        NodeExecutionContext ctx = new NodeExecutionContext(
-                execution.getId(),
-                execution.getOrganizationId(),
-                execution.getBusinessReferenceId(),
-                node.getId(),
-                node.getType().name(),
-                contextData
-        );
-
-        long startMs = System.currentTimeMillis();
-        NodeExecutionResult result;
         try {
-            result = executor.execute(ctx, node.getConfig());
-        } catch (Exception ex) {
-            result = NodeExecutionResult.failed("Unhandled executor exception: " + ex.getMessage());
+            if (completedInRun.contains(node.getId())) {
+                return;
+            }
+
+            List<WorkflowNodeExecution> rawAttempts =
+                    nodeExecutionRepository.findByWorkflowExecutionIdAndNodeIdOrderByAttemptNumberAsc(execution.getId(), node.getId());
+            List<WorkflowNodeExecution> priorAttempts = rawAttempts != null ? rawAttempts : Collections.emptyList();
+            WorkflowNodeExecution latestAttempt = priorAttempts.isEmpty() ? null : priorAttempts.get(priorAttempts.size() - 1);
+            if (latestAttempt != null && latestAttempt.getStatus() == WorkflowNodeExecution.Status.COMPLETED) {
+                completedInRun.add(node.getId());
+                advanceOutgoingNodes(execution, graph, node, contextData, null, activePath, completedInRun);
+                return;
+            }
+
+            int attemptNumber = priorAttempts.stream()
+                    .mapToInt(WorkflowNodeExecution::getAttemptNumber)
+                    .max()
+                    .orElse(0) + 1;
+            String idempotencyKey = String.format("%s-%s-%d", execution.getId(), node.getId(), attemptNumber);
+            WorkflowNodeExecution nodeExec = new WorkflowNodeExecution(execution.getId(), node.getId(), node.getType().name(), idempotencyKey);
+            nodeExec.setAttemptNumber(attemptNumber);
+            nodeExec.setStatus(WorkflowNodeExecution.Status.RUNNING);
+            nodeExec.setStartedAt(Instant.now());
+            nodeExec = nodeExecutionRepository.save(nodeExec);
+
+            WorkflowNodeExecutor executor = executorRegistry.getExecutor(node.getType());
+            NodeExecutionContext ctx = new NodeExecutionContext(
+                    execution.getId(),
+                    execution.getOrganizationId(),
+                    execution.getBusinessReferenceId(),
+                    node.getId(),
+                    node.getType().name(),
+                    contextData
+            );
+
+            long startMs = System.currentTimeMillis();
+            NodeExecutionResult result;
+            try {
+                result = executor.execute(ctx, node.getConfig());
+            } catch (Exception ex) {
+                result = NodeExecutionResult.failed("Unhandled executor exception: " + ex.getMessage());
+            }
+            long duration = System.currentTimeMillis() - startMs;
+
+            nodeExec.setDurationMs(duration);
+            nodeExec.setCompletedAt(Instant.now());
+            nodeExec.setStatus(result.getStatus());
+            nodeExec.setOutputSnapshot(result.getOutputSnapshot());
+            nodeExec.setErrorDetails(result.getErrorDetails());
+            nodeExecutionRepository.save(nodeExec);
+
+            if (result.getStatus() == WorkflowNodeExecution.Status.WAITING_APPROVAL) {
+                execution.setStatus(WorkflowExecution.Status.WAITING_APPROVAL);
+                executionRepository.save(execution);
+                log.info("Workflow execution {} paused waiting for approval/review at node {}", execution.getId(), node.getId());
+                return;
+            }
+
+            if (result.getStatus() == WorkflowNodeExecution.Status.FAILED) {
+                execution.setStatus(WorkflowExecution.Status.FAILED);
+                execution.setErrorCode("NODE_FAILED");
+                execution.setErrorMessage("Node " + node.getId() + " failed: " + result.getErrorDetails());
+                execution.setCompletedAt(Instant.now());
+                executionRepository.save(execution);
+                return;
+            }
+
+            completedInRun.add(node.getId());
+
+            // Terminal node check
+            if (node.getType() == NodeType.END) {
+                execution.setStatus(WorkflowExecution.Status.COMPLETED);
+                execution.setCompletedAt(Instant.now());
+                executionRepository.save(execution);
+                auditService.recordSystemEvent(execution.getOrganizationId(), "WORKFLOW_COMPLETED", "WORKFLOW_EXECUTION",
+                        execution.getId().toString(), "RUNNING", "COMPLETED");
+                return;
+            }
+
+            advanceOutgoingNodes(execution, graph, node, contextData, result.getSelectedBranch(), activePath, completedInRun);
+        } finally {
+            activePath.remove(node.getId());
         }
-        long duration = System.currentTimeMillis() - startMs;
-
-        nodeExec.setDurationMs(duration);
-        nodeExec.setCompletedAt(Instant.now());
-        nodeExec.setStatus(result.getStatus());
-        nodeExec.setOutputSnapshot(result.getOutputSnapshot());
-        nodeExec.setErrorDetails(result.getErrorDetails());
-        nodeExecutionRepository.save(nodeExec);
-
-        if (result.getStatus() == WorkflowNodeExecution.Status.WAITING_APPROVAL) {
-            execution.setStatus(WorkflowExecution.Status.WAITING_APPROVAL);
-            executionRepository.save(execution);
-            log.info("Workflow execution {} paused waiting for approval/review at node {}", execution.getId(), node.getId());
-            return;
-        }
-
-        if (result.getStatus() == WorkflowNodeExecution.Status.FAILED) {
-            execution.setStatus(WorkflowExecution.Status.FAILED);
-            execution.setErrorCode("NODE_FAILED");
-            execution.setErrorMessage("Node " + node.getId() + " failed: " + result.getErrorDetails());
-            execution.setCompletedAt(Instant.now());
-            executionRepository.save(execution);
-            return;
-        }
-
-        // Terminal node check
-        if (node.getType() == NodeType.END) {
-            execution.setStatus(WorkflowExecution.Status.COMPLETED);
-            execution.setCompletedAt(Instant.now());
-            executionRepository.save(execution);
-            auditService.recordSystemEvent(execution.getOrganizationId(), "WORKFLOW_COMPLETED", "WORKFLOW_EXECUTION",
-                    execution.getId().toString(), "RUNNING", "COMPLETED");
-            return;
-        }
-
-        advanceOutgoingNodes(execution, graph, node, contextData, result.getSelectedBranch(), visitedInRun);
     }
 
     private void advanceOutgoingNodes(
@@ -238,7 +249,8 @@ public class WorkflowEngineService {
             WorkflowNode node,
             Map<String, Object> contextData,
             String selectedBranch,
-            Set<String> visitedInRun) {
+            Set<String> activePath,
+            Set<String> completedInRun) {
         List<WorkflowEdge> outgoing = graph.getOutgoingEdges(node.getId());
         for (WorkflowEdge edge : outgoing) {
             if (selectedBranch != null && edge.getConditionBranch() != null
@@ -247,7 +259,11 @@ public class WorkflowEngineService {
             }
             WorkflowNode nextNode = graph.findNode(edge.getTarget());
             if (nextNode != null) {
-                executeNodeStepInternal(execution, graph, nextNode, contextData, visitedInRun);
+                executeNodeStepInternal(execution, graph, nextNode, contextData, activePath, completedInRun);
+                if (execution.getStatus() == WorkflowExecution.Status.FAILED
+                        || execution.getStatus() == WorkflowExecution.Status.WAITING_APPROVAL) {
+                    return;
+                }
             }
         }
     }
@@ -278,15 +294,17 @@ public class WorkflowEngineService {
                     .filter(ne -> ne.getStatus() == WorkflowNodeExecution.Status.WAITING_APPROVAL)
                     .toList();
 
-            Set<String> visited = new HashSet<>();
+            Set<String> activePath = new HashSet<>();
+            Set<String> completedInRun = new HashSet<>();
             for (WorkflowNodeExecution waitingNode : waitingNodes) {
                 waitingNode.setStatus(WorkflowNodeExecution.Status.COMPLETED);
                 waitingNode.setCompletedAt(Instant.now());
                 nodeExecutionRepository.save(waitingNode);
+                completedInRun.add(waitingNode.getNodeId());
 
                 WorkflowNode node = graph.findNode(waitingNode.getNodeId());
                 if (node != null) {
-                    advanceOutgoingNodes(execution, graph, node, contextData, null, visited);
+                    advanceOutgoingNodes(execution, graph, node, contextData, null, activePath, completedInRun);
                 }
             }
         } catch (Exception e) {
@@ -346,15 +364,17 @@ public class WorkflowEngineService {
             executionRepository.save(execution);
 
             Map<String, Object> contextData = buildHydratedContext(execution);
-            Set<String> visited = new HashSet<>();
+            Set<String> activePath = new HashSet<>();
+            Set<String> completedInRun = new HashSet<>();
             for (WorkflowNodeExecution reviewNode : reviewNodes) {
                 reviewNode.setStatus(WorkflowNodeExecution.Status.COMPLETED);
                 reviewNode.setCompletedAt(Instant.now());
                 nodeExecutionRepository.save(reviewNode);
+                completedInRun.add(reviewNode.getNodeId());
 
                 WorkflowNode node = graph.findNode(reviewNode.getNodeId());
                 if (node != null) {
-                    advanceOutgoingNodes(execution, graph, node, contextData, null, visited);
+                    advanceOutgoingNodes(execution, graph, node, contextData, null, activePath, completedInRun);
                 }
             }
             return execution;
@@ -605,7 +625,7 @@ public class WorkflowEngineService {
                 new WorkflowEdge("check-rules-1", "review-1", "FALSE"),
                 new WorkflowEdge("review-1", "post-review-check-1"),
                 new WorkflowEdge("post-review-check-1", "approval-route-1", "TRUE"),
-                new WorkflowEdge("post-review-check-1", "review-1", "FALSE"),
+                new WorkflowEdge("post-review-check-1", "approval-1", "FALSE"),
                 new WorkflowEdge("approval-route-1", "auto-approval-1", "TRUE"),
                 new WorkflowEdge("approval-route-1", "approval-1", "FALSE"),
                 new WorkflowEdge("auto-approval-1", "export-route-1"),

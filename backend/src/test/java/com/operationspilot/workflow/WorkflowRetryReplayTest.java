@@ -9,6 +9,7 @@ import com.operationspilot.invoice.entity.Invoice;
 import com.operationspilot.invoice.repository.InvoiceRepository;
 import com.operationspilot.workflow.entity.*;
 import com.operationspilot.workflow.model.NodeType;
+import com.operationspilot.workflow.model.WorkflowEdge;
 import com.operationspilot.workflow.model.WorkflowGraph;
 import com.operationspilot.workflow.model.WorkflowNode;
 import com.operationspilot.workflow.node.NodeExecutionResult;
@@ -42,6 +43,7 @@ public class WorkflowRetryReplayTest {
     private final Map<UUID, Invoice> invoiceStore = new HashMap<>();
 
     private int executionAttemptCount = 0;
+    private int mergeExecutionCount = 0;
 
     @BeforeEach
     public void setUp() throws Exception {
@@ -52,6 +54,7 @@ public class WorkflowRetryReplayTest {
         versionStore.clear();
         invoiceStore.clear();
         executionAttemptCount = 0;
+        mergeExecutionCount = 0;
 
         ObjectMapper mapper = new ObjectMapper();
 
@@ -83,8 +86,12 @@ public class WorkflowRetryReplayTest {
                     if ("findByIdAndOrganizationId".equals(name)) {
                         return Optional.ofNullable(defStore.get(args[0]));
                     }
-                    if ("findByOrganizationIdAndStatus".equals(name)) {
-                        return defStore.values().stream().filter(d -> tenantId.equals(d.getOrganizationId())).findFirst();
+                    if ("findByOrganizationIdAndStatus".equals(name)
+                            || "findFirstByOrganizationIdAndStatusOrderByUpdatedAtDesc".equals(name)) {
+                        return defStore.values().stream()
+                                .filter(d -> tenantId.equals(d.getOrganizationId())
+                                        && (args.length < 2 || String.valueOf(args[1]).equals(d.getStatus())))
+                                .findFirst();
                     }
                     if ("save".equals(name)) {
                         WorkflowDefinition d = (WorkflowDefinition) args[0];
@@ -102,8 +109,9 @@ public class WorkflowRetryReplayTest {
                 (proxy, method, args) -> {
                     String name = method.getName();
                     if ("findByWorkflowDefinitionIdOrderByVersionNumberDesc".equals(name)) {
+                        UUID targetDefId = (UUID) args[0];
                         return versionStore.values().stream()
-                                .filter(v -> defId.equals(v.getWorkflowDefinitionId()))
+                                .filter(v -> targetDefId.equals(v.getWorkflowDefinitionId()))
                                 .sorted(Comparator.comparing(WorkflowVersion::getVersionNumber).reversed())
                                 .toList();
                     }
@@ -148,6 +156,14 @@ public class WorkflowRetryReplayTest {
                         return nodeExecutionStore.values().stream()
                                 .filter(ne -> key.equals(ne.getIdempotencyKey()))
                                 .findFirst();
+                    }
+                    if ("findByWorkflowExecutionIdAndNodeIdOrderByAttemptNumberAsc".equals(name)) {
+                        UUID execId = (UUID) args[0];
+                        String nodeId = (String) args[1];
+                        return nodeExecutionStore.values().stream()
+                                .filter(ne -> execId.equals(ne.getWorkflowExecutionId()) && nodeId.equals(ne.getNodeId()))
+                                .sorted(Comparator.comparing(WorkflowNodeExecution::getAttemptNumber))
+                                .toList();
                     }
                     if ("findByWorkflowExecutionIdOrderByCreatedAtAsc".equals(name)) {
                         UUID execId = (UUID) args[0];
@@ -208,7 +224,44 @@ public class WorkflowRetryReplayTest {
             }
         };
 
-        NodeExecutorRegistry registry = new NodeExecutorRegistry(List.of(startExecutor, endExecutor));
+        WorkflowNodeExecutor validateExecutor = new WorkflowNodeExecutor() {
+            @Override
+            public NodeType supportedType() {
+                return NodeType.VALIDATE_INVOICE;
+            }
+
+            @Override
+            public NodeExecutionResult execute(com.operationspilot.workflow.node.NodeExecutionContext context, com.fasterxml.jackson.databind.JsonNode configuration) {
+                return NodeExecutionResult.completed("{\"valid\":true}");
+            }
+        };
+
+        WorkflowNodeExecutor matchExecutor = new WorkflowNodeExecutor() {
+            @Override
+            public NodeType supportedType() {
+                return NodeType.MATCH_PURCHASE_ORDER;
+            }
+
+            @Override
+            public NodeExecutionResult execute(com.operationspilot.workflow.node.NodeExecutionContext context, com.fasterxml.jackson.databind.JsonNode configuration) {
+                return NodeExecutionResult.completed("{\"matched\":true}");
+            }
+        };
+
+        WorkflowNodeExecutor notifyExecutor = new WorkflowNodeExecutor() {
+            @Override
+            public NodeType supportedType() {
+                return NodeType.NOTIFICATION;
+            }
+
+            @Override
+            public NodeExecutionResult execute(com.operationspilot.workflow.node.NodeExecutionContext context, com.fasterxml.jackson.databind.JsonNode configuration) {
+                mergeExecutionCount++;
+                return NodeExecutionResult.completed("{\"notified\":true}");
+            }
+        };
+
+        NodeExecutorRegistry registry = new NodeExecutorRegistry(List.of(startExecutor, validateExecutor, matchExecutor, notifyExecutor, endExecutor));
 
         AuditEventRepository aer = (AuditEventRepository) Proxy.newProxyInstance(
                 AuditEventRepository.class.getClassLoader(), new Class<?>[]{AuditEventRepository.class}, (p, m, a) -> null);
@@ -272,5 +325,42 @@ public class WorkflowRetryReplayTest {
         assertNotNull(replay);
         assertNotEquals(initial.getId(), replay.getId());
         assertEquals(WorkflowExecution.Status.COMPLETED, replay.getStatus());
+    }
+
+    @Test
+    @DisplayName("Converging diamond DAG executes shared downstream nodes once without false cycle failure")
+    public void testDiamondDagConvergenceExecutesCleanly() throws Exception {
+        UUID diamondDefId = UUID.randomUUID();
+        UUID diamondVersionId = UUID.randomUUID();
+
+        WorkflowDefinition def = new WorkflowDefinition(tenantId, "Diamond DAG", "Converging branches", null);
+        def.setId(diamondDefId);
+        def.setStatus("ACTIVE");
+        defStore.put(diamondDefId, def);
+
+        WorkflowGraph diamondGraph = new WorkflowGraph(
+                List.of(
+                        new WorkflowNode("start-1", NodeType.START, "Start", null),
+                        new WorkflowNode("val-1", NodeType.VALIDATE_INVOICE, "Validate", null),
+                        new WorkflowNode("po-1", NodeType.MATCH_PURCHASE_ORDER, "Match PO", null),
+                        new WorkflowNode("notify-1", NodeType.NOTIFICATION, "Notify Merge", null),
+                        new WorkflowNode("end-1", NodeType.END, "End", null)
+                ),
+                List.of(
+                        new WorkflowEdge("start-1", "val-1"),
+                        new WorkflowEdge("start-1", "po-1"),
+                        new WorkflowEdge("val-1", "notify-1"),
+                        new WorkflowEdge("po-1", "notify-1"),
+                        new WorkflowEdge("notify-1", "end-1")
+                )
+        );
+        WorkflowVersion ver = new WorkflowVersion(diamondDefId, 1, new ObjectMapper().writeValueAsString(diamondGraph), null);
+        ver.setId(diamondVersionId);
+        versionStore.put(diamondVersionId, ver);
+
+        WorkflowExecution exec = workflowEngineService.startWorkflow(diamondDefId, invoiceId);
+        assertNotNull(exec);
+        assertEquals(WorkflowExecution.Status.COMPLETED, exec.getStatus());
+        assertEquals(1, mergeExecutionCount, "Shared diamond merge node should run once and not fail cycle detection");
     }
 }
