@@ -1,5 +1,7 @@
 package com.operationspilot.notification;
 
+import com.operationspilot.common.exception.ResourceNotFoundException;
+import com.operationspilot.common.exception.UnauthorizedException;
 import com.operationspilot.common.tenant.TenantContext;
 import com.operationspilot.notification.dto.NotificationDto;
 import com.operationspilot.notification.email.MockEmailProvider;
@@ -123,7 +125,11 @@ public class NotificationServiceTest {
 
         assertEquals(2, notificationService.getUnreadCount(userId));
 
-        notificationService.markAsRead(n1.getId());
+        notificationService.markAsRead(n1.getId(), userId);
+        assertEquals(1, notificationService.getUnreadCount(userId));
+
+        assertThrows(UnauthorizedException.class,
+                () -> notificationService.markAsRead(n2.getId(), UUID.randomUUID()));
         assertEquals(1, notificationService.getUnreadCount(userId));
 
         notificationService.markAllAsRead(userId);

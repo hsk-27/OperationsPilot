@@ -43,8 +43,11 @@ public class NotificationController {
 
     @PostMapping("/{id}/read")
     @Operation(summary = "Mark a single notification as read")
-    public ResponseEntity<ApiResponse<NotificationDto>> markAsRead(@PathVariable UUID id) {
-        return ResponseEntity.ok(ApiResponse.success("Notification marked as read", notificationService.markAsRead(id)));
+    public ResponseEntity<ApiResponse<NotificationDto>> markAsRead(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        UUID userId = principal != null ? principal.getId() : null;
+        return ResponseEntity.ok(ApiResponse.success("Notification marked as read", notificationService.markAsRead(id, userId)));
     }
 
     @PostMapping("/read-all")

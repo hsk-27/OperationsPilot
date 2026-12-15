@@ -1,6 +1,7 @@
 package com.operationspilot.notification.service;
 
 import com.operationspilot.common.exception.ResourceNotFoundException;
+import com.operationspilot.common.exception.UnauthorizedException;
 import com.operationspilot.common.tenant.TenantContext;
 import com.operationspilot.notification.dto.NotificationDto;
 import com.operationspilot.notification.email.EmailProvider;
@@ -51,9 +52,17 @@ public class NotificationService {
 
     @Transactional
     public NotificationDto markAsRead(UUID id) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        return markAsRead(id, null);
+    }
+
+    @Transactional
+    public NotificationDto markAsRead(UUID id, UUID userId) {
+        UUID orgId = TenantContext.requireCurrentTenant();
         Notification notification = notificationRepository.findByIdAndOrganizationId(id, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("Notification", id));
+        if (notification.getUserId() != null && (userId == null || !notification.getUserId().equals(userId))) {
+            throw new UnauthorizedException("You are not authorized to modify this notification");
+        }
         notification.setRead(true);
         return NotificationDto.from(notificationRepository.save(notification));
     }
