@@ -1,0 +1,16 @@
+.git
+.gitignore
+.gitattributes
+.env
+.env.*
+!.env.example
+README.md
+docs
+samples
+storage
+**/storage
+**/target
+**/node_modules
+**/dist
+**/.vite
+*.log

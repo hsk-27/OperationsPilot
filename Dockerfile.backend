@@ -4,7 +4,7 @@ WORKDIR /workspace
 
 COPY backend/.mvn/ .mvn/
 COPY backend/mvnw backend/pom.xml ./
-RUN ./mvnw dependency:go-offline -B
+RUN chmod +x mvnw && ./mvnw dependency:go-offline -B
 
 COPY backend/src ./src
 RUN ./mvnw clean package -DskipTests -B
@@ -22,4 +22,4 @@ COPY --from=builder /workspace/target/*.jar /app/operationspilot-backend.jar
 
 EXPOSE 8080
 
-ENTRYPOINT ["java", "-Djava.security.egd=file:/dev/./urandom", "-jar", "/app/operationspilot-backend.jar"]
+ENTRYPOINT ["java", "-Djava.security.egd=file:/dev/./urandom", "-XX:MaxRAMPercentage=70.0", "-jar", "/app/operationspilot-backend.jar"]

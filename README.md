@@ -63,9 +63,13 @@ Interactive API documentation is available at `http://localhost:8080/swagger-ui.
 ```bash
 cp .env.example .env
 # Populate DB_PASSWORD, JWT_SECRET, INTEGRATION_ENCRYPTION_KEY, and PAYMENT_WEBHOOK_SECRET in .env
-docker compose up --build
+docker compose up -d --build
+
+# Stop all containers when idle so zero background RAM is consumed:
+docker compose down
 ```
-The Nginx frontend is served on `http://localhost:80` and proxies `/api/` traffic to `http://backend:8080/api/`. Note: Initial repository commit `5f74625` included sample development templates/seed SQL; always generate unique non-default secrets before deploying externally.
+All Compose services use `restart: "no"` with hard laptop-safe memory and CPU caps (`postgres: 256m`, `backend: 512m` with `-XX:+UseSerialGC -Xmx320m`, `frontend: 64m` = 832 MB max active, 0 MB idle when stopped). On Windows/WSL2, closing Docker Desktop or running `docker compose down` + `wsl --shutdown` releases container/VM RAM completely.
+The Nginx frontend is served on `http://localhost:80` and proxies `/api/` traffic (up to 15 MB uploads) to `http://backend:8080/api/`. Note: Initial repository commit `5f74625` included sample development templates/seed SQL; always generate unique non-default secrets before deploying externally.
 The supplied `.env.example` selects the `postgres` development profile and V3 seeds demo accounts. For production, set `SPRING_PROFILES_ACTIVE=prod`, use TLS at the reverse proxy, and supply the required secure cookie/proxy settings; the production-only repeatable migration disables seeded commerce accounts and products.
 
 ---

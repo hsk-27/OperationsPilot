@@ -2,7 +2,22 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: operationspilot-postgres
-    restart: always
+    restart: "no"
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: "0.50"
+    command:
+      - postgres
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - effective_cache_size=128MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=16MB
+      - -c
+      - max_connections=30
     environment:
       POSTGRES_DB: ${DB_NAME:-operationspilot}
       POSTGRES_USER: ${DB_USERNAME:-operationspilot}
@@ -13,16 +28,24 @@ services:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-operationspilot} -d $${POSTGRES_DB:-operationspilot}"]
-      interval: 5s
+      interval: 10s
       timeout: 5s
       retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
 
   backend:
     build:
       context: .
       dockerfile: Dockerfile.backend
     container_name: operationspilot-backend
-    restart: always
+    restart: "no"
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: "1.00"
     depends_on:
       postgres:
         condition: service_healthy
@@ -43,21 +66,49 @@ services:
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:3000,http://localhost:80,http://localhost}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       COOKIE_SAME_SITE: ${COOKIE_SAME_SITE:-Strict}
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-true}
+      HIKARI_MAX_POOL_SIZE: ${HIKARI_MAX_POOL_SIZE:-8}
+      HIKARI_MIN_IDLE: ${HIKARI_MIN_IDLE:-1}
+      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--XX:+UseSerialGC -Xms96m -Xmx320m -XX:MaxMetaspaceSize=128m -Xss512k -XX:+ExitOnOutOfMemoryError}
     ports:
       - "8080:8080"
     volumes:
       - operationspilot_storage:/var/operationspilot/storage
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf \"GET /actuator/health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && grep -q UP <&3'",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 35s
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
 
   frontend:
     build:
       context: .
       dockerfile: Dockerfile.frontend
     container_name: operationspilot-frontend
-    restart: always
+    restart: "no"
+    mem_limit: 64m
+    memswap_limit: 64m
+    cpus: "0.25"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     ports:
       - "80:80"
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
 
 volumes:
   postgres_data:
