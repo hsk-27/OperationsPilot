@@ -38,7 +38,7 @@ public class OrganizationController {
     @PreAuthorize("hasRole('OWNER') or hasRole('ADMIN')")
     @Operation(summary = "Update current organization settings")
     public ResponseEntity<ApiResponse<OrganizationDto>> updateCurrentOrganization(
-            @RequestBody OrganizationDto update) {
+            @Valid @RequestBody OrganizationDto update) {
         return ResponseEntity.ok(ApiResponse.success(organizationService.updateCurrentOrganization(update)));
     }
 

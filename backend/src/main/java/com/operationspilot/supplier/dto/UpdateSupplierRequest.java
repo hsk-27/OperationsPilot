@@ -1,11 +1,27 @@
 package com.operationspilot.supplier.dto;
 
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+
 public class UpdateSupplierRequest {
+    @Size(max = 255, message = "Supplier name cannot exceed 255 characters")
     private String name;
+
+    @Size(max = 100, message = "Tax identifier cannot exceed 100 characters")
     private String taxIdentifier;
+
+    @Email(message = "Invalid supplier email format")
+    @Size(max = 255, message = "Email cannot exceed 255 characters")
     private String email;
+
+    @Size(max = 500, message = "Address cannot exceed 500 characters")
     private String address;
+
+    @Pattern(regexp = "^$|^[A-Za-z]{3}$", message = "Default currency must be a 3-letter ISO code")
     private String defaultCurrency;
+
+    @Pattern(regexp = "^$|^(?i)(ACTIVE|INACTIVE)$", message = "Status must be ACTIVE or INACTIVE")
     private String status;
 
     public UpdateSupplierRequest() {}

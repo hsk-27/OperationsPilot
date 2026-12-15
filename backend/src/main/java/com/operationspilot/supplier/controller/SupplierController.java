@@ -56,7 +56,7 @@ public class SupplierController {
     @Operation(summary = "Update supplier details")
     public ResponseEntity<ApiResponse<SupplierDto>> updateSupplier(
             @PathVariable UUID id,
-            @RequestBody UpdateSupplierRequest request) {
+            @Valid @RequestBody UpdateSupplierRequest request) {
         return ResponseEntity.ok(ApiResponse.success("Supplier updated successfully", supplierService.updateSupplier(id, request)));
     }
 

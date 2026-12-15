@@ -1,12 +1,19 @@
 package com.operationspilot.admin.dto;
 
+import jakarta.validation.constraints.Size;
+
 public class UpdateIntegrationRequest {
 
+    @Size(max = 255, message = "Integration name cannot exceed 255 characters")
     private String name;
+    @Size(max = 500, message = "Endpoint URL cannot exceed 500 characters")
     private String endpointUrl;
+    @Size(max = 50, message = "Auth type cannot exceed 50 characters")
     private String authType;
+    @Size(max = 500, message = "API key cannot exceed 500 characters")
     private String apiKey;
     private boolean clearApiKey;
+    @Size(max = 50, message = "Status cannot exceed 50 characters")
     private String status;
 
     public UpdateIntegrationRequest() {}

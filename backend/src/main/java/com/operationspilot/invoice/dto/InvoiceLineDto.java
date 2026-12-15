@@ -1,15 +1,22 @@
 package com.operationspilot.invoice.dto;
 
 import com.operationspilot.invoice.entity.InvoiceLine;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.util.UUID;
 
 public class InvoiceLineDto {
     private UUID id;
+    @Size(max = 500, message = "Line description cannot exceed 500 characters")
     private String description;
+    @DecimalMin(value = "0.00", message = "Quantity must be non-negative")
     private BigDecimal quantity;
+    @DecimalMin(value = "0.00", message = "Unit price must be non-negative")
     private BigDecimal unitPrice;
+    @DecimalMin(value = "0.00", message = "Tax rate must be non-negative")
     private BigDecimal taxRate;
+    @DecimalMin(value = "0.00", message = "Line total must be non-negative")
     private BigDecimal lineTotal;
 
     public InvoiceLineDto() {}

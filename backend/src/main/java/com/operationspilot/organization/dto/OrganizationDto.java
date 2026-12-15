@@ -1,15 +1,22 @@
 package com.operationspilot.organization.dto;
 
 import com.operationspilot.organization.entity.Organization;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.UUID;
 
 public class OrganizationDto {
     private UUID id;
+    @Size(max = 255, message = "Organization name cannot exceed 255 characters")
     private String name;
+    @Size(max = 100, message = "Slug cannot exceed 100 characters")
     private String slug;
+    @Pattern(regexp = "^$|^[A-Za-z]{3}$", message = "Default currency must be a 3-letter ISO code")
     private String defaultCurrency;
+    @Size(max = 100, message = "Timezone cannot exceed 100 characters")
     private String timezone;
+    @Size(max = 50, message = "Status cannot exceed 50 characters")
     private String status;
     private Instant createdAt;
 

@@ -4,8 +4,12 @@ import com.operationspilot.common.exception.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.mapping.PropertyReferenceException;
+import org.springframework.data.util.TypeInformation;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -62,5 +66,19 @@ class GlobalExceptionHandlerTest {
         assertThat(problem.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY.value());
         assertThat(problem.getTitle()).isEqualTo("Business Rule Violation");
         assertThat(problem.getDetail()).isEqualTo("Cart is empty");
+    }
+
+    @Test
+    @DisplayName("Should map invalid sort properties and illegal arguments to 400 Bad Request")
+    void shouldMapInvalidSortAndBadArgumentsToBadRequest() {
+        PropertyReferenceException sortEx = new PropertyReferenceException(
+                "nonExistentField", TypeInformation.of(Object.class), List.of());
+        ProblemDetail sortProblem = exceptionHandler.handleInvalidSortProperty(sortEx);
+        assertThat(sortProblem.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST.value());
+        assertThat(sortProblem.getProperties()).containsEntry("code", "INVALID_SORT_PARAMETER");
+
+        ProblemDetail argProblem = exceptionHandler.handleBadRequest(new IllegalArgumentException("Invalid status"));
+        assertThat(argProblem.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST.value());
+        assertThat(argProblem.getDetail()).isEqualTo("Invalid status");
     }
 }

@@ -5,14 +5,18 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.mapping.PropertyReferenceException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.net.URI;
 import java.time.Instant;
@@ -133,6 +137,37 @@ public class GlobalExceptionHandler {
         problem.setTitle("Data Integrity Violation");
         problem.setType(URI.create("https://operationspilot.io/errors/data-integrity"));
         problem.setProperty("code", "DATA_INTEGRITY_VIOLATION");
+        enrichProblem(problem);
+        return problem;
+    }
+
+    @ExceptionHandler(PropertyReferenceException.class)
+    public ProblemDetail handleInvalidSortProperty(PropertyReferenceException ex) {
+        log.warn("Invalid sort property requested: {}", ex.getMessage());
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST,
+                "Invalid sort field: " + ex.getPropertyName());
+        problem.setTitle("Invalid Sort Parameter");
+        problem.setType(URI.create("https://operationspilot.io/errors/invalid-sort"));
+        problem.setProperty("code", "INVALID_SORT_PARAMETER");
+        enrichProblem(problem);
+        return problem;
+    }
+
+    @ExceptionHandler({
+            IllegalArgumentException.class,
+            MethodArgumentTypeMismatchException.class,
+            MissingServletRequestParameterException.class,
+            HttpMessageNotReadableException.class
+    })
+    public ProblemDetail handleBadRequest(Exception ex) {
+        log.warn("Invalid request parameter or payload: {}", ex.getMessage());
+        String detail = ex instanceof IllegalArgumentException
+                ? ex.getMessage()
+                : "Malformed or invalid request parameter or JSON body";
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, detail);
+        problem.setTitle("Bad Request");
+        problem.setType(URI.create("https://operationspilot.io/errors/bad-request"));
+        problem.setProperty("code", "INVALID_REQUEST");
         enrichProblem(problem);
         return problem;
     }

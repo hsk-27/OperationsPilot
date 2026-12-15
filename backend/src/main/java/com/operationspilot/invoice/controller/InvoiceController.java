@@ -14,6 +14,7 @@ import com.operationspilot.invoice.service.InvoiceService;
 import com.operationspilot.validation.dto.ValidationResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.Resource;
 import org.springframework.data.domain.Pageable;
@@ -76,7 +77,7 @@ public class InvoiceController {
     @Operation(summary = "Update invoice fields or correct extraction results")
     public ResponseEntity<ApiResponse<InvoiceDetailDto>> updateInvoice(
             @PathVariable UUID id,
-            @RequestBody UpdateInvoiceRequest request,
+            @Valid @RequestBody UpdateInvoiceRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(ApiResponse.success("Invoice updated", invoiceService.updateInvoice(id, request, principal.getId())));
     }

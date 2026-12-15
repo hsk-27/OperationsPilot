@@ -47,7 +47,7 @@ public class IntegrationController {
     @Operation(summary = "Update an external integration")
     public ResponseEntity<ApiResponse<IntegrationConfigDto>> updateIntegration(
             @PathVariable UUID id,
-            @RequestBody UpdateIntegrationRequest request) {
+            @Valid @RequestBody UpdateIntegrationRequest request) {
         return ResponseEntity.ok(ApiResponse.success("Integration updated successfully", settingsService.updateIntegration(id, request)));
     }
 

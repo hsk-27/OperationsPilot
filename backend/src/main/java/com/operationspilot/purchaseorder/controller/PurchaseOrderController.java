@@ -58,7 +58,7 @@ public class PurchaseOrderController {
     @Operation(summary = "Update purchase order status, totals, or supplier")
     public ResponseEntity<ApiResponse<PurchaseOrderDto>> updatePurchaseOrder(
             @PathVariable UUID id,
-            @RequestBody UpdatePurchaseOrderRequest request) {
+            @Valid @RequestBody UpdatePurchaseOrderRequest request) {
         return ResponseEntity.ok(ApiResponse.success("Purchase order updated successfully", purchaseOrderService.updatePurchaseOrder(id, request)));
     }
 

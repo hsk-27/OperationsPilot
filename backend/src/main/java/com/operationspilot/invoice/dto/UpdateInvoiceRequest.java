@@ -1,20 +1,30 @@
 package com.operationspilot.invoice.dto;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
 public class UpdateInvoiceRequest {
+    @Size(max = 100, message = "Invoice number cannot exceed 100 characters")
     private String invoiceNumber;
     private UUID supplierId;
     private UUID purchaseOrderId;
     private LocalDate invoiceDate;
     private LocalDate dueDate;
+    @Pattern(regexp = "^$|^[A-Za-z]{3}$", message = "Currency must be a 3-letter ISO code")
     private String currency;
+    @DecimalMin(value = "0.00", message = "Subtotal must be non-negative")
     private BigDecimal subtotal;
+    @DecimalMin(value = "0.00", message = "Tax amount must be non-negative")
     private BigDecimal taxAmount;
+    @DecimalMin(value = "0.00", message = "Total amount must be non-negative")
     private BigDecimal totalAmount;
+    @Valid
     private List<InvoiceLineDto> lines;
 
     public UpdateInvoiceRequest() {}
