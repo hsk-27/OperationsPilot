@@ -54,14 +54,14 @@ public class PurchaseOrderService {
 
     @Transactional(readOnly = true)
     public PagedResponse<PurchaseOrderDto> getPurchaseOrders(Pageable pageable) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         Page<PurchaseOrder> page = purchaseOrderRepository.findByOrganizationId(orgId, pageable);
         return PagedResponse.from(page.map(PurchaseOrderDto::from));
     }
 
     @Transactional(readOnly = true)
     public PurchaseOrderDto getPurchaseOrder(UUID id) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         PurchaseOrder po = purchaseOrderRepository.findByIdAndOrganizationId(id, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("PurchaseOrder", id));
         return PurchaseOrderDto.from(po);
@@ -69,7 +69,7 @@ public class PurchaseOrderService {
 
     @Transactional
     public PurchaseOrderDto createPurchaseOrder(CreatePurchaseOrderRequest request) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         String poNumber = request.getPurchaseOrderNumber().trim();
 
         if (purchaseOrderRepository.existsByOrganizationIdAndPurchaseOrderNumber(orgId, poNumber)) {
@@ -124,9 +124,8 @@ public class PurchaseOrderService {
 
     @Transactional
     public PurchaseOrderDto updatePurchaseOrder(UUID id, UpdatePurchaseOrderRequest request) {
-        UUID orgId = TenantContext.getCurrentTenant();
-        PurchaseOrder po = purchaseOrderRepository.findByIdAndOrganizationId(id, orgId)
-                .orElseThrow(() -> new ResourceNotFoundException("PurchaseOrder", id));
+        UUID orgId = TenantContext.requireCurrentTenant();
+        PurchaseOrder po = loadLockedPurchaseOrder(id, orgId);
 
         if (!"OPEN".equalsIgnoreCase(po.getStatus())) {
             throw new BusinessRuleViolationException("Only OPEN purchase orders can be updated");
@@ -156,8 +155,7 @@ public class PurchaseOrderService {
     @Transactional
     public PurchaseOrderDto receivePurchaseOrder(UUID id, String performedBy) {
         UUID orgId = TenantContext.requireCurrentTenant();
-        PurchaseOrder po = purchaseOrderRepository.findByIdAndOrganizationId(id, orgId)
-                .orElseThrow(() -> new ResourceNotFoundException("PurchaseOrder", id));
+        PurchaseOrder po = loadLockedPurchaseOrder(id, orgId);
 
         if ("RECEIVED".equalsIgnoreCase(po.getStatus())) {
             throw new BusinessRuleViolationException("Purchase order " + po.getPurchaseOrderNumber() + " has already been received");
@@ -166,14 +164,19 @@ public class PurchaseOrderService {
             throw new BusinessRuleViolationException("Cannot receive a cancelled purchase order");
         }
 
-        // Fail loudly before marking PO RECEIVED if any SKU-linked line references an unknown inventory SKU
+        // Fail loudly before marking PO RECEIVED if any SKU-linked line references an unknown or out-of-tenant inventory SKU
         if (inventoryRepository != null && po.getLines() != null) {
             for (PurchaseOrderLine line : po.getLines()) {
                 if (line.getSku() != null && !line.getSku().isBlank()) {
                     String normalizedSku = line.getSku().toUpperCase().trim();
-                    if (inventoryRepository.findBySku(normalizedSku).isEmpty()) {
+                    var invOpt = inventoryRepository.findBySku(normalizedSku);
+                    if (invOpt.isEmpty()) {
                         throw new BusinessRuleViolationException(
                                 "Cannot receive PO line referencing unknown warehouse SKU: " + normalizedSku);
+                    }
+                    if (inventoryService != null && !inventoryService.isInventoryAccessibleToOrganization(invOpt.get(), orgId)) {
+                        throw new BusinessRuleViolationException(
+                                "Cannot receive PO line referencing SKU outside organization warehouse scope: " + normalizedSku);
                     }
                 }
             }
@@ -193,7 +196,7 @@ public class PurchaseOrderService {
                         throw new BusinessRuleViolationException("Warehouse SKU receipt quantities must be positive: " + line.getSku());
                     }
                     boolean stocked = inventoryService.receivePurchaseOrderStock(
-                            line.getSku(), qty, po.getPurchaseOrderNumber(), performedBy);
+                            line.getSku(), qty, po.getPurchaseOrderNumber(), performedBy, orgId);
                     if (!stocked && inventoryRepository != null) {
                         throw new BusinessRuleViolationException(
                                 "Failed to receive warehouse stock for SKU: " + line.getSku());
@@ -207,5 +210,14 @@ public class PurchaseOrderService {
         po = purchaseOrderRepository.save(po);
 
         return PurchaseOrderDto.from(po);
+    }
+
+    private PurchaseOrder loadLockedPurchaseOrder(UUID id, UUID orgId) {
+        var locked = purchaseOrderRepository.findByIdAndOrganizationIdWithLock(id, orgId);
+        if (locked != null && locked.isPresent()) {
+            return locked.get();
+        }
+        return purchaseOrderRepository.findByIdAndOrganizationId(id, orgId)
+                .orElseThrow(() -> new ResourceNotFoundException("PurchaseOrder", id));
     }
 }

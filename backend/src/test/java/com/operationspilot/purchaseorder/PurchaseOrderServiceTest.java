@@ -217,7 +217,7 @@ public class PurchaseOrderServiceTest {
 
         assertEquals("RECEIVED", received.getStatus());
         org.mockito.Mockito.verify(mockInventory).receivePurchaseOrderStock(
-                "SKU-AUDIO-PRO-BLK", 12, "PO-WH-101", "admin@opspilot.io"
+                "SKU-AUDIO-PRO-BLK", 12, "PO-WH-101", "admin@opspilot.io", tenantId
         );
         assertThrows(BusinessRuleViolationException.class,
                 () -> serviceWithInventory.receivePurchaseOrder(created.getId(), "admin@opspilot.io"));

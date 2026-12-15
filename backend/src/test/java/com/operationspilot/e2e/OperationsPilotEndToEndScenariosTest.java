@@ -762,6 +762,29 @@ public class OperationsPilotEndToEndScenariosTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content").isEmpty());
 
+        MvcResult orgBPoRes = mockMvc.perform(post("/api/v1/purchase-orders")
+                        .header("Authorization", "Bearer " + orgBOwnerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "purchaseOrderNumber", "PO-ORGB-" + code,
+                                "issueDate", LocalDate.now().toString(),
+                                "currency", "USD",
+                                "lines", List.of(Map.of(
+                                        "sku", "SKU-AUDIO-PRO-BLK",
+                                        "description", "Cross-tenant probe",
+                                        "quantity", 1,
+                                        "unitPrice", 10.00,
+                                        "taxRate", 0
+                                ))
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn();
+        String orgBPoId = objectMapper.readTree(orgBPoRes.getResponse().getContentAsString()).path("data").path("id").asText();
+
+        mockMvc.perform(post("/api/v1/purchase-orders/" + orgBPoId + "/receive")
+                        .header("Authorization", "Bearer " + orgBOwnerToken))
+                .andExpect(status().isUnprocessableEntity());
+
         // Org B OWNER is blocked from Platform Super-Admin endpoints (/admin/users, /admin/reports, /admin/categories)
         mockMvc.perform(get("/api/v1/admin/users")
                         .header("Authorization", "Bearer " + orgBOwnerToken))
