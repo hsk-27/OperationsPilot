@@ -48,7 +48,7 @@ public class ExportController {
     @Operation(summary = "List export records for current organization")
     public ResponseEntity<ApiResponse<PagedResponse<ExportRecord>>> getExports(
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         return ResponseEntity.ok(ApiResponse.success(PagedResponse.from(exportRecordRepository.findByOrganizationId(orgId, pageable))));
     }
 }

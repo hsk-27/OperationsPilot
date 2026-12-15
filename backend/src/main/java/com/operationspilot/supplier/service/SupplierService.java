@@ -28,14 +28,14 @@ public class SupplierService {
 
     @Transactional(readOnly = true)
     public PagedResponse<SupplierDto> getSuppliers(Pageable pageable) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         Page<Supplier> page = supplierRepository.findByOrganizationId(orgId, pageable);
         return PagedResponse.from(page.map(SupplierDto::from));
     }
 
     @Transactional(readOnly = true)
     public SupplierDto getSupplier(UUID id) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         Supplier supplier = supplierRepository.findByIdAndOrganizationId(id, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("Supplier", id));
         return SupplierDto.from(supplier);
@@ -43,7 +43,7 @@ public class SupplierService {
 
     @Transactional
     public SupplierDto createSupplier(CreateSupplierRequest request) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         String code = request.getSupplierCode().trim();
 
         if (supplierRepository.existsByOrganizationIdAndSupplierCode(orgId, code)) {
@@ -67,7 +67,7 @@ public class SupplierService {
 
     @Transactional
     public SupplierDto updateSupplier(UUID id, UpdateSupplierRequest request) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         Supplier supplier = supplierRepository.findByIdAndOrganizationId(id, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("Supplier", id));
 
@@ -96,7 +96,7 @@ public class SupplierService {
 
     @Transactional
     public void deactivateSupplier(UUID id) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         Supplier supplier = supplierRepository.findByIdAndOrganizationId(id, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("Supplier", id));
         supplier.setStatus("INACTIVE");

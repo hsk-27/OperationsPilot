@@ -101,13 +101,13 @@ public class AuditService {
 
     @Transactional(readOnly = true)
     public List<AuditEvent> getAuditTrail(String entityId) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         return auditEventRepository.findByOrganizationIdAndEntityIdOrderByCreatedAtDesc(orgId, entityId);
     }
 
     @Transactional(readOnly = true)
     public PagedResponse<AuditEvent> getAuditEvents(Pageable pageable) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         Page<AuditEvent> page = auditEventRepository.findByOrganizationId(orgId, pageable);
         return PagedResponse.from(page);
     }
