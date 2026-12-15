@@ -8,10 +8,13 @@ import com.operationspilot.order.repository.OrderRepository;
 import com.operationspilot.outbox.service.OutboxService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.List;
@@ -29,6 +32,7 @@ public class ReservationExpiryWorker {
     private final InventoryService inventoryService;
     private final OrderRepository orderRepository;
     private final OutboxService outboxService;
+    private TransactionTemplate requiresNewTransactionTemplate;
 
     public ReservationExpiryWorker(StockReservationRepository reservationRepository,
                                    InventoryService inventoryService,
@@ -40,8 +44,16 @@ public class ReservationExpiryWorker {
         this.outboxService = outboxService;
     }
 
+    @Autowired(required = false)
+    public void setTransactionManager(PlatformTransactionManager transactionManager) {
+        if (transactionManager != null) {
+            TransactionTemplate template = new TransactionTemplate(transactionManager);
+            template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            this.requiresNewTransactionTemplate = template;
+        }
+    }
+
     @Scheduled(cron = "${operationspilot.reservation.worker-cron:*/30 * * * * *}")
-    @Transactional
     public void sweepExpiredReservations() {
         Instant now = Instant.now();
         List<StockReservation> expiredList = reservationRepository.findExpiredPendingReservations(now, PageRequest.of(0, 50));
@@ -58,9 +70,23 @@ public class ReservationExpiryWorker {
 
         for (UUID orderId : orderIds) {
             try {
-                inventoryService.releaseReservation(orderId, "EXPIRED");
+                if (requiresNewTransactionTemplate != null) {
+                    requiresNewTransactionTemplate.executeWithoutResult(status -> expireSingleOrder(orderId));
+                } else {
+                    expireSingleOrder(orderId);
+                }
+            } catch (Exception e) {
+                log.error("Failed to expire reservation for order: {}", orderId, e);
+            }
+        }
+    }
 
-                orderRepository.findById(orderId).ifPresent(order -> {
+    private void expireSingleOrder(UUID orderId) {
+        inventoryService.releaseReservation(orderId, "EXPIRED");
+
+        orderRepository.findByIdWithLock(orderId)
+                .or(() -> orderRepository.findById(orderId))
+                .ifPresent(order -> {
                     if (order.getStatus() == OrderStatus.PENDING_PAYMENT) {
                         order.transitionTo(OrderStatus.EXPIRED);
                         orderRepository.save(order);
@@ -74,9 +100,5 @@ public class ReservationExpiryWorker {
                         log.info("Transitioned order {} to EXPIRED due to reservation timeout", order.getOrderNumber());
                     }
                 });
-            } catch (Exception e) {
-                log.error("Failed to expire reservation for order: {}", orderId, e);
-            }
-        }
     }
 }
