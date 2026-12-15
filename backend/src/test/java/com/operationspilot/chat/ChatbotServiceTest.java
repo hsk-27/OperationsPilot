@@ -46,7 +46,10 @@ import java.math.BigDecimal;
 import java.util.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -99,8 +102,8 @@ class ChatbotServiceTest {
 
         seller = new Seller(UUID.randomUUID(), sellerUser, "Tech Haven Store", "seller@techhaven.com", SellerStatus.ACTIVE);
 
-        when(conversationRepository.save(any(ChatConversation.class))).thenAnswer(i -> i.getArgument(0));
-        when(messageRepository.save(any(ChatMessage.class))).thenAnswer(i -> i.getArgument(0));
+        lenient().when(conversationRepository.save(any(ChatConversation.class))).thenAnswer(i -> i.getArgument(0));
+        lenient().when(messageRepository.save(any(ChatMessage.class))).thenAnswer(i -> i.getArgument(0));
     }
 
     @Test
@@ -124,14 +127,20 @@ class ChatbotServiceTest {
     }
 
     @Test
-    @DisplayName("Guest: Inquiring about personal orders directs to authentication")
+    @DisplayName("Guest: Inquiring about personal orders directs to authentication without exposing passwords when disabled")
     void shouldDirectGuestToLoginWhenCheckingOrders() {
         ChatMessageRequest request = new ChatMessageRequest("Where is my order?", "sess-123", null);
-        ChatMessageResponse response = chatbotService.processMessage(request, null);
+        ChatMessageResponse disabledResponse = chatbotService.processMessage(request, null);
 
-        assertThat(response.intent()).isEqualTo("AUTH_REQUIRED");
-        assertThat(response.content()).contains("Authentication Required");
-        assertThat(response.content()).contains("customer@stockflow.com");
+        assertThat(disabledResponse.intent()).isEqualTo("AUTH_REQUIRED");
+        assertThat(disabledResponse.content()).contains("Authentication Required");
+        assertThat(disabledResponse.content()).doesNotContain("Password123!");
+        assertThat(disabledResponse.content()).doesNotContain("customer@stockflow.com");
+
+        chatbotService.setDemoSeedEnabled(true);
+        ChatMessageResponse enabledResponse = chatbotService.processMessage(request, null);
+        assertThat(enabledResponse.intent()).isEqualTo("AUTH_REQUIRED");
+        assertThat(enabledResponse.content()).contains("customer@stockflow.com");
     }
 
     @Test
@@ -299,5 +308,26 @@ class ChatbotServiceTest {
         assertThat(response.intent()).isEqualTo("CANCELLATION_INFO");
         assertThat(response.content()).contains("Your Currently Eligible Orders");
         assertThat(response.content()).contains("ORD-20261103-0099");
+    }
+
+    @Test
+    @DisplayName("Guest BOLA Defense: Guest cannot access authenticated session history or hijack bound thread")
+    void shouldIsolateGuestFromAuthenticatedSessionConversations() {
+        ChatConversation boundConv = new ChatConversation(UUID.randomUUID(), customerUser, "shared-sess", "CUSTOMER", "My Orders");
+        when(conversationRepository.findBySessionIdAndUserIsNullOrderByUpdatedAtDesc("shared-sess")).thenReturn(List.of());
+        when(conversationRepository.findTopBySessionIdAndUserIsNullOrderByUpdatedAtDesc("shared-sess")).thenReturn(Optional.empty());
+        when(conversationRepository.findById(boundConv.getId())).thenReturn(Optional.of(boundConv));
+
+        assertThat(chatbotService.getUserConversations(null, "shared-sess")).isEmpty();
+        verify(conversationRepository).findBySessionIdAndUserIsNullOrderByUpdatedAtDesc("shared-sess");
+
+        ChatMessageResponse freshGuest = chatbotService.processMessage(
+                new ChatMessageRequest("help", "shared-sess", null), null);
+        assertThat(freshGuest.conversationId()).isNotEqualTo(boundConv.getId());
+        verify(conversationRepository).findTopBySessionIdAndUserIsNullOrderByUpdatedAtDesc("shared-sess");
+
+        assertThatThrownBy(() -> chatbotService.processMessage(
+                new ChatMessageRequest("Hi", "shared-sess", boundConv.getId()), null))
+                .isInstanceOf(com.operationspilot.common.exception.UnauthorizedException.class);
     }
 }

@@ -72,6 +72,11 @@ public class ChatConversation {
         return user;
     }
 
+    public void setUser(User user) {
+        this.user = user;
+        this.updatedAt = Instant.now();
+    }
+
     public String getSessionId() {
         return sessionId;
     }

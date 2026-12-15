@@ -40,6 +40,8 @@ import com.operationspilot.seller.domain.Seller;
 import com.operationspilot.seller.repository.SellerRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -85,6 +87,7 @@ public class ChatbotService {
     private final ReportingService reportingService;
     private final AuditLogRepository auditLogRepository;
     private final ObjectMapper objectMapper;
+    private boolean demoSeedEnabled = false;
 
     public ChatbotService(ChatConversationRepository conversationRepository,
                           ChatMessageRepository messageRepository,
@@ -114,6 +117,11 @@ public class ChatbotService {
         this.reportingService = reportingService;
         this.auditLogRepository = auditLogRepository;
         this.objectMapper = objectMapper;
+    }
+
+    @Autowired(required = false)
+    public void setDemoSeedEnabled(@Value("${operationspilot.demo.seed-enabled:false}") boolean demoSeedEnabled) {
+        this.demoSeedEnabled = demoSeedEnabled;
     }
 
     @Transactional
@@ -171,7 +179,7 @@ public class ChatbotService {
         if (user != null) {
             list = conversationRepository.findByUserIdOrderByUpdatedAtDesc(user.getId());
         } else if (sessionId != null && !sessionId.isBlank()) {
-            list = conversationRepository.findBySessionIdOrderByUpdatedAtDesc(sessionId);
+            list = conversationRepository.findBySessionIdAndUserIsNullOrderByUpdatedAtDesc(sessionId);
         } else {
             list = Collections.emptyList();
         }
@@ -360,15 +368,18 @@ public class ChatbotService {
         }
 
         if (matchesAny(lower, "register", "signup", "sign up", "login", "account", "credentials", "seed")) {
+            String demoSection = demoSeedEnabled
+                    ? "\n\n**Demo Seed Accounts** (Password: `Password123!`):\n" +
+                      "- Customer: `customer@stockflow.com`\n" +
+                      "- Seller: `seller@stockflow.com`\n" +
+                      "- Admin: `admin@stockflow.com`\n\n" +
+                      "*Select a persona chip above or provide your Bearer token in requests.*"
+                    : "\n\nUse the Login or Register page to sign in with your credentials.";
             return new ChatResponseDraft(
                     "🔐 **Account & Authentication Guide:**\n\n" +
                     "- **Register as Customer:** `POST /api/v1/auth/register`\n" +
-                    "- **Login:** `POST /api/v1/auth/login` (Returns short-lived JWT access token + refresh token).\n\n" +
-                    "**Demo Seed Accounts** (Password: `Password123!`):\n" +
-                    "- Customer: `customer@stockflow.com`\n" +
-                    "- Seller: `seller@stockflow.com`\n" +
-                    "- Admin: `admin@stockflow.com`\n\n" +
-                    "*Select a persona chip above or provide your Bearer token in requests.*",
+                    "- **Login:** `POST /api/v1/auth/login` (Returns short-lived JWT access token + refresh token)." +
+                    demoSection,
                     "AUTH_GUIDE",
                     List.of(
                             new ChatAction("Search Products", "QUERY", "Show all products"),
@@ -379,15 +390,23 @@ public class ChatbotService {
 
         // Friendly role boundary redirection if guest asks for private data
         if (matchesAny(lower, "my order", "my orders", "my cart", "where is my", "cancel order")) {
-            return new ChatResponseDraft(
-                    "🔒 **Authentication Required:**\n\n" +
-                    "To view your personal orders, cart items, or request cancellations, please log in with your customer account.\n\n" +
-                    "💡 *Tip: If you are exploring the demo, sign in with seed user `customer@stockflow.com` (password: `Password123!`)!*",
-                    "AUTH_REQUIRED",
-                    List.of(
+            String demoTip = demoSeedEnabled
+                    ? "\n\n💡 *Tip: If you are exploring the demo, sign in with seed user `customer@stockflow.com` (password: `Password123!`)!*"
+                    : "";
+            List<ChatAction> actions = demoSeedEnabled
+                    ? List.of(
                             new ChatAction("Seed Credentials", "QUERY", "Show seed logins"),
                             new ChatAction("Browse Products", "QUERY", "Show available products")
                     )
+                    : List.of(
+                            new ChatAction("Browse Products", "QUERY", "Show available products")
+                    );
+            return new ChatResponseDraft(
+                    "🔒 **Authentication Required:**\n\n" +
+                    "To view your personal orders, cart items, or request cancellations, please log in with your customer account." +
+                    demoTip,
+                    "AUTH_REQUIRED",
+                    actions
             );
         }
 
@@ -1001,16 +1020,23 @@ public class ChatbotService {
                     getRoleQuickActions(userRole)
             );
         }
-        return new ChatResponseDraft(
-                "👋 Hello! Welcome to **StockFlow Multi-Vendor Commerce Engine**.\n\n" +
-                "I am your AI assistant. You can browse products, query store policies, or test our multi-vendor commerce backend. If you have an account, log in to access personalized order tracking or seller management!",
-                "GREETING_GUEST",
-                List.of(
+        List<ChatAction> guestGreetingActions = demoSeedEnabled
+                ? List.of(
                         new ChatAction("Browse Products", "QUERY", "Show available products"),
                         new ChatAction("What Categories?", "QUERY", "What categories are available?"),
                         new ChatAction("Return Policy", "QUERY", "What is the return policy?"),
                         new ChatAction("Demo Accounts", "QUERY", "Show seed logins")
                 )
+                : List.of(
+                        new ChatAction("Browse Products", "QUERY", "Show available products"),
+                        new ChatAction("What Categories?", "QUERY", "What categories are available?"),
+                        new ChatAction("Return Policy", "QUERY", "What is the return policy?")
+                );
+        return new ChatResponseDraft(
+                "👋 Hello! Welcome to **StockFlow Multi-Vendor Commerce Engine**.\n\n" +
+                "I am your AI assistant. You can browse products, query store policies, or test our multi-vendor commerce backend. If you have an account, log in to access personalized order tracking or seller management!",
+                "GREETING_GUEST",
+                guestGreetingActions
         );
     }
 
@@ -1029,11 +1055,15 @@ public class ChatbotService {
                                "- *\"What is in my cart?\"* — Items, quantities, and subtotal\n" +
                                "- *\"Can I cancel my order?\"* — Cancellation eligibility rules\n" +
                                "- *\"Find headphones / audio\"* — Search active products";
-            default -> "- *\"Show available products\"* — Search active catalog\n" +
-                       "- *\"What categories do you have?\"* — List store categories\n" +
-                       "- *\"What is the shipping policy?\"* — Fulfilment & carrier details\n" +
-                       "- *\"What is the refund policy?\"* — 30-day return & restock policy\n" +
-                       "- *\"Show demo logins\"* — Seed accounts for Customer, Seller, and Admin";
+            default -> {
+                String guestHelp = "- *\"Show available products\"* — Search active catalog\n" +
+                           "- *\"What categories do you have?\"* — List store categories\n" +
+                           "- *\"What is the shipping policy?\"* — Fulfilment & carrier details\n" +
+                           "- *\"What is the refund policy?\"* — 30-day return & restock policy";
+                yield demoSeedEnabled
+                        ? guestHelp + "\n- *\"Show demo logins\"* — Seed accounts for Customer, Seller, and Admin"
+                        : guestHelp;
+            }
         };
 
         return new ChatResponseDraft(
@@ -1060,11 +1090,16 @@ public class ChatbotService {
                     new ChatAction("My Cart", "QUERY", "What is in my cart?"),
                     new ChatAction("Search Audio", "QUERY", "Find audio products")
             );
-            default -> List.of(
-                    new ChatAction("Browse Products", "QUERY", "Show available products"),
-                    new ChatAction("Categories", "QUERY", "What categories are available?"),
-                    new ChatAction("Demo Accounts", "QUERY", "Show seed logins")
-            );
+            default -> demoSeedEnabled
+                    ? List.of(
+                            new ChatAction("Browse Products", "QUERY", "Show available products"),
+                            new ChatAction("Categories", "QUERY", "What categories are available?"),
+                            new ChatAction("Demo Accounts", "QUERY", "Show seed logins")
+                    )
+                    : List.of(
+                            new ChatAction("Browse Products", "QUERY", "Show available products"),
+                            new ChatAction("Categories", "QUERY", "What categories are available?")
+                    );
         };
     }
 
@@ -1095,14 +1130,16 @@ public class ChatbotService {
             }
         }
 
-        // Try finding by sessionId for guest/browser continuity
+        // Try finding unbound guest conversation by sessionId for browser continuity
         if (sessionId != null && !sessionId.isBlank()) {
-            Optional<ChatConversation> sessionConv = conversationRepository.findTopBySessionIdOrderByUpdatedAtDesc(sessionId);
+            Optional<ChatConversation> sessionConv =
+                    conversationRepository.findTopBySessionIdAndUserIsNullOrderByUpdatedAtDesc(sessionId);
             if (sessionConv.isPresent()) {
                 ChatConversation conv = sessionConv.get();
-                if (user != null && conv.getUser() == null) {
-                    // Upgrade guest conversation to authenticated user
-                    conv = new ChatConversation(conv.getId(), user, sessionId, userRole, conv.getTitle());
+                if (user != null) {
+                    // Upgrade guest conversation to authenticated user in-place
+                    conv.setUser(user);
+                    conv.setUserRole(userRole);
                     return conversationRepository.save(conv);
                 }
                 conv.setUserRole(userRole);
@@ -1126,10 +1163,10 @@ public class ChatbotService {
             if (user == null || !conv.getUser().getId().equals(user.getId())) {
                 throw new UnauthorizedException("You are not authorized to access this conversation.");
             }
-        } else if (sessionId != null && !sessionId.isBlank()) {
-            if (!sessionId.equals(conv.getSessionId())) {
-                throw new UnauthorizedException("Session mismatch for conversation.");
-            }
+            return;
+        }
+        if (sessionId == null || sessionId.isBlank() || !sessionId.equals(conv.getSessionId())) {
+            throw new UnauthorizedException("Session mismatch for conversation.");
         }
     }
 

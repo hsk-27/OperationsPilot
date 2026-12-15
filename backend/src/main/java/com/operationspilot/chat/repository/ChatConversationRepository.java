@@ -12,5 +12,7 @@ import java.util.UUID;
 public interface ChatConversationRepository extends JpaRepository<ChatConversation, UUID> {
     List<ChatConversation> findByUserIdOrderByUpdatedAtDesc(UUID userId);
     List<ChatConversation> findBySessionIdOrderByUpdatedAtDesc(String sessionId);
+    List<ChatConversation> findBySessionIdAndUserIsNullOrderByUpdatedAtDesc(String sessionId);
     Optional<ChatConversation> findTopBySessionIdOrderByUpdatedAtDesc(String sessionId);
+    Optional<ChatConversation> findTopBySessionIdAndUserIsNullOrderByUpdatedAtDesc(String sessionId);
 }

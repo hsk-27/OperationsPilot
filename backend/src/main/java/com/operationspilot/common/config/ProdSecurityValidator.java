@@ -48,10 +48,27 @@ public class ProdSecurityValidator {
 
         if (jwtSecret == null || jwtSecret.isBlank()
                 || DEFAULT_DEV_JWT_SECRET.equals(jwtSecret.trim())
-                || jwtSecret.contains("CHANGE_ME")
-                || jwtSecret.trim().getBytes(StandardCharsets.UTF_8).length < 32) {
+                || jwtSecret.contains("CHANGE_ME")) {
             throw new IllegalStateException(
                     "Invalid production JWT_SECRET: must be configured explicitly via environment variable (>= 32 bytes / 256 bits) and not use development defaults."
+            );
+        }
+        String trimmedJwt = jwtSecret.trim();
+        byte[] jwtKeyBytes;
+        if (trimmedJwt.startsWith("base64:")) {
+            try {
+                jwtKeyBytes = java.util.Base64.getDecoder().decode(trimmedJwt.substring("base64:".length()).trim());
+            } catch (IllegalArgumentException ex) {
+                throw new IllegalStateException(
+                        "Invalid production JWT_SECRET: base64-encoded secret is malformed.", ex
+                );
+            }
+        } else {
+            jwtKeyBytes = trimmedJwt.getBytes(StandardCharsets.UTF_8);
+        }
+        if (jwtKeyBytes.length < 32) {
+            throw new IllegalStateException(
+                    "Invalid production JWT_SECRET: decoded signing key material must be at least 32 bytes / 256 bits."
             );
         }
 
