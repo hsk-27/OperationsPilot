@@ -6,6 +6,7 @@ import com.operationspilot.common.exception.ResourceNotFoundException;
 import com.operationspilot.common.response.PagedResponse;
 import com.operationspilot.common.tenant.TenantContext;
 import com.operationspilot.document.entity.Document;
+import com.operationspilot.document.repository.DocumentRepository;
 import com.operationspilot.document.service.DocumentStorageService;
 import com.operationspilot.invoice.dto.InvoiceDetailDto;
 import com.operationspilot.invoice.dto.InvoiceDto;
@@ -47,6 +48,12 @@ public class InvoiceService {
     private final PurchaseOrderMatchingService poMatchingService;
     private final WorkflowEngineService workflowEngineService;
     private final AuditService auditService;
+    private DocumentRepository documentRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDocumentRepository(DocumentRepository documentRepository) {
+        this.documentRepository = documentRepository;
+    }
 
     public InvoiceService(
             InvoiceRepository invoiceRepository,
@@ -146,6 +153,17 @@ public class InvoiceService {
                 Path p = documentStorageService.getDocumentPath(invoice.getDocumentId());
                 filename = p.getFileName().toString();
                 size = java.nio.file.Files.size(p);
+                if (documentRepository != null) {
+                    Document doc = documentRepository.findByIdAndOrganizationId(invoice.getDocumentId(), orgId).orElse(null);
+                    if (doc != null) {
+                        if (doc.getOriginalFilename() != null && !doc.getOriginalFilename().isBlank()) {
+                            filename = doc.getOriginalFilename();
+                        }
+                        if (doc.getFileSize() != null && doc.getFileSize() > 0) {
+                            size = doc.getFileSize();
+                        }
+                    }
+                }
             } catch (Exception ignored) {}
         }
 

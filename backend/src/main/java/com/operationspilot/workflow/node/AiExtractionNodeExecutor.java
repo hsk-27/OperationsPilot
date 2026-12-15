@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.operationspilot.ai.provider.InvoiceExtractionRequest;
 import com.operationspilot.ai.provider.InvoiceExtractionResult;
 import com.operationspilot.ai.service.AiExtractionService;
+import com.operationspilot.document.entity.Document;
+import com.operationspilot.document.repository.DocumentRepository;
 import com.operationspilot.document.service.DocumentStorageService;
 import com.operationspilot.document.service.DocumentTextExtractor;
 import com.operationspilot.invoice.entity.Invoice;
@@ -15,6 +17,7 @@ import com.operationspilot.invoice.repository.InvoiceRepository;
 import com.operationspilot.supplier.entity.Supplier;
 import com.operationspilot.supplier.repository.SupplierRepository;
 import com.operationspilot.workflow.model.NodeType;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.nio.file.Path;
@@ -30,6 +33,12 @@ public class AiExtractionNodeExecutor implements WorkflowNodeExecutor {
     private final DocumentTextExtractor textExtractor;
     private final AiExtractionService aiExtractionService;
     private final ObjectMapper objectMapper;
+    private DocumentRepository documentRepository;
+
+    @Autowired
+    public void setDocumentRepository(DocumentRepository documentRepository) {
+        this.documentRepository = documentRepository;
+    }
 
     public AiExtractionNodeExecutor(
             InvoiceRepository invoiceRepository,
@@ -64,6 +73,11 @@ public class AiExtractionNodeExecutor implements WorkflowNodeExecutor {
             if (invoice.getDocumentId() != null) {
                 Path docPath = documentStorageService.getDocumentPath(invoice.getDocumentId());
                 filename = docPath.getFileName().toString();
+                if (documentRepository != null) {
+                    filename = documentRepository.findByIdAndOrganizationId(invoice.getDocumentId(), context.getOrganizationId())
+                            .map(Document::getOriginalFilename)
+                            .orElse(filename);
+                }
                 DocumentTextExtractor.ExtractedDocumentText extracted = textExtractor.extract(docPath);
                 if (!extracted.isSuccess()) {
                     String reason = extracted.getError() != null
