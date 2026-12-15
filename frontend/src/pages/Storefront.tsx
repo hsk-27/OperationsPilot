@@ -27,7 +27,7 @@ import {
 export const Storefront: React.FC = () => {
   const queryClient = useQueryClient();
   const { hasRole } = useAuth();
-  const canCreateProduct = hasRole(['SELLER', 'ADMIN', 'OWNER']);
+  const canCreateProduct = hasRole(['SELLER', 'ADMIN']);
 
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('');
