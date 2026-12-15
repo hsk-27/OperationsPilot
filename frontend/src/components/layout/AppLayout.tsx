@@ -158,9 +158,9 @@ export const AppLayout: React.FC = () => {
         {/* Tenant Banner */}
         <div className="px-4 py-3 bg-[#0E1523] border-b border-slate-800/70">
           <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Active Tenant</p>
-          <p className="text-xs font-semibold text-slate-100 truncate mt-0.5">{organization?.name || 'Global Logistics Enterprise'}</p>
+          <p className="text-xs font-semibold text-slate-100 truncate mt-0.5">{organization?.name || 'No active tenant'}</p>
           <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-400">
-            <span className="font-mono text-slate-300">{organization?.defaultCurrency || 'USD'}</span>
+            <span className="font-mono text-slate-300">{organization?.defaultCurrency || '—'}</span>
             <span>•</span>
             <span>{organization?.timezone || 'UTC'}</span>
             <span className="ml-auto inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-400">
@@ -237,9 +237,9 @@ export const AppLayout: React.FC = () => {
               </div>
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-slate-200 truncate">
-                  {user ? (user.fullName || `${user.firstName} ${user.lastName}`) : 'Eleanor Vance'}
+                  {user ? (user.fullName || `${user.firstName} ${user.lastName}`.trim()) : 'Signed out'}
                 </p>
-                <p className="text-[11px] text-slate-400 truncate">{user?.email || 'admin@opspilot.io'}</p>
+                <p className="text-[11px] text-slate-400 truncate">{user?.email || '—'}</p>
               </div>
             </div>
           </div>
