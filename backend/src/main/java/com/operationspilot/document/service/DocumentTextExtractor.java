@@ -21,7 +21,8 @@ public class DocumentTextExtractor {
     private static final long MAX_DECOMPRESSED_BYTES = 16L * 1024 * 1024;
 
     private static final Pattern STREAM_PATTERN = Pattern.compile("stream\\r?\\n(.*?)\\r?\\nendstream", Pattern.DOTALL);
-    private static final Pattern TEXT_BLOCK_PATTERN = Pattern.compile("\\((.*?)\\)\\s*(?:Tj|'|\")|\\[(.*?)\\]\\s*TJ", Pattern.DOTALL);
+    private static final Pattern TEXT_BLOCK_PATTERN = Pattern.compile("\\(((?:\\\\.|[^\\\\)])*)\\)\\s*(?:Tj|'|\\\")|\\[(.*?)\\]\\s*TJ", Pattern.DOTALL);
+    private static final Pattern ARRAY_STRING_PATTERN = Pattern.compile("\\(((?:\\\\.|[^\\\\)])*)\\)");
     private static final Pattern PAGE_COUNT_PATTERN = Pattern.compile("/Type\\s*/Page\\b");
 
     public ExtractedDocumentText extract(Path filePath) {
@@ -93,25 +94,52 @@ public class DocumentTextExtractor {
         Matcher matcher = TEXT_BLOCK_PATTERN.matcher(content);
         while (matcher.find()) {
             if (matcher.group(1) != null) {
-                sb.append(cleanPdfString(matcher.group(1))).append(" ");
+                String cleaned = cleanPdfString(matcher.group(1));
+                if (!cleaned.isEmpty()) {
+                    sb.append(cleaned).append('\n');
+                }
             } else if (matcher.group(2) != null) {
                 String arrayContent = matcher.group(2);
-                Matcher innerMatcher = Pattern.compile("\\((.*?)\\)").matcher(arrayContent);
+                Matcher innerMatcher = ARRAY_STRING_PATTERN.matcher(arrayContent);
+                StringBuilder segment = new StringBuilder();
                 while (innerMatcher.find()) {
-                    sb.append(cleanPdfString(innerMatcher.group(1)));
+                    segment.append(cleanPdfString(innerMatcher.group(1)));
                 }
-                sb.append(" ");
+                if (!segment.isEmpty()) {
+                    sb.append(segment).append('\n');
+                }
             }
         }
     }
 
     private String cleanPdfString(String str) {
-        return str.replace("\\n", "\n")
-                  .replace("\\r", "\r")
-                  .replace("\\t", "\t")
-                  .replace("\\(", "(")
-                  .replace("\\)", ")")
-                  .replace("\\\\", "\\");
+        if (str == null || str.isEmpty() || str.indexOf('\\') < 0) {
+            return str;
+        }
+        StringBuilder out = new StringBuilder(str.length());
+        for (int i = 0; i < str.length(); i++) {
+            char c = str.charAt(i);
+            if (c == '\\' && i + 1 < str.length()) {
+                char next = str.charAt(i + 1);
+                switch (next) {
+                    case 'n' -> { out.append('\n'); i++; }
+                    case 'r' -> { out.append('\r'); i++; }
+                    case 't' -> { out.append('\t'); i++; }
+                    case 'b' -> { out.append('\b'); i++; }
+                    case 'f' -> { out.append('\f'); i++; }
+                    case '(', ')', '\\' -> { out.append(next); i++; }
+                    case '\r' -> {
+                        i++;
+                        if (i + 1 < str.length() && str.charAt(i + 1) == '\n') i++;
+                    }
+                    case '\n' -> i++;
+                    default -> out.append(next);
+                }
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
     }
 
     private DecompressionResult decompressStream(byte[] compressedBytes, long maxBytes) {

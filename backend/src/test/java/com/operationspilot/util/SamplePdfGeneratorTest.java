@@ -60,6 +60,25 @@ class SamplePdfGeneratorTest {
         assertTrue(extracted.isSuccess());
         assertTrue(extracted.getText().contains("Acme Industrial Supplies Ltd"));
         assertTrue(extracted.getText().contains("INV-2026-8801"));
+
+        com.operationspilot.ai.mock.MockAiProvider mockAi = new com.operationspilot.ai.mock.MockAiProvider();
+        com.operationspilot.ai.provider.InvoiceExtractionResult parsedStandard = mockAi.extractInvoice(
+                new com.operationspilot.ai.provider.InvoiceExtractionRequest(
+                        extracted.getText(), "01_acme_industrial_standard.pdf", java.util.UUID.randomUUID(), java.util.UUID.randomUUID()));
+        assertTrue(parsedStandard.isSuccess());
+        assertTrue("Acme Industrial Supplies Ltd".equals(parsedStandard.getSupplierName()));
+        assertTrue("USD".equals(parsedStandard.getCurrency()));
+        assertTrue("INV-2026-8801".equals(parsedStandard.getInvoiceNumber()));
+
+        com.operationspilot.document.service.DocumentTextExtractor.ExtractedDocumentText extractedReview =
+                extractor.extract(new File(outDir, "03_apex_office_needs_review.pdf").toPath());
+        assertTrue(extractedReview.isSuccess());
+        com.operationspilot.ai.provider.InvoiceExtractionResult parsedReview = mockAi.extractInvoice(
+                new com.operationspilot.ai.provider.InvoiceExtractionRequest(
+                        extractedReview.getText(), "03_apex_office_needs_review.pdf", java.util.UUID.randomUUID(), java.util.UUID.randomUUID()));
+        assertTrue(parsedReview.isSuccess());
+        assertTrue("Apex Office Essentials".equals(parsedReview.getSupplierName()));
+        assertTrue("USD".equals(parsedReview.getCurrency()));
     }
 
     private void createPdf(File file, List<String> lines) throws Exception {

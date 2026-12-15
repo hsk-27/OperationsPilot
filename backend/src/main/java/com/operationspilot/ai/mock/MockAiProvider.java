@@ -20,7 +20,8 @@ public class MockAiProvider implements AiProvider {
     private static final Pattern INV_NUM_PATTERN = Pattern.compile("(?im)^[ \\t]*(?:Invoice(?:[ \\t]+(?:Number|No|#))?|Inv|Bill)[ \\t]*[:#][ \\t]*([A-Za-z0-9-_]+)");
     private static final Pattern TOTAL_PATTERN = Pattern.compile("(?:Total|Grand Total|Amount Due)[\\s:$]*([0-9]+(?:\\.[0-9]{2})?)", Pattern.CASE_INSENSITIVE);
     private static final Pattern DATE_PATTERN = Pattern.compile("([0-9]{4}-[0-9]{2}-[0-9]{2})");
-    private static final Pattern SUPPLIER_PATTERN = Pattern.compile("(?i)(?:From|Supplier|Vendor)[ \\t]*:[ \\t]*([A-Za-z0-9 ,.'&-]+)");
+    private static final Pattern CURRENCY_PATTERN = Pattern.compile("(?im)^[ \\t]*Currency[ \\t]*:[ \\t]*([A-Za-z]{3})\\b");
+    private static final Pattern SUPPLIER_PATTERN = Pattern.compile("(?im)^[ \\t]*(?:From|Supplier|Vendor)[ \\t]*:[ \\t]*([^\\r\\n]+)");
 
     @Override
     public InvoiceExtractionResult extractInvoice(InvoiceExtractionRequest request) {
@@ -101,7 +102,16 @@ public class MockAiProvider implements AiProvider {
         BigDecimal subtotal = total.multiply(new BigDecimal("100")).divide(new BigDecimal("118"), 2, RoundingMode.HALF_UP);
         BigDecimal tax = total.subtract(subtotal);
 
-        result.setCurrency("USD");
+        String currency = "USD";
+        if (text != null) {
+            Matcher currMatcher = CURRENCY_PATTERN.matcher(text);
+            if (currMatcher.find()) {
+                currency = currMatcher.group(1).trim().toUpperCase();
+                evidence.put("currency", currMatcher.group(0).trim());
+            }
+        }
+
+        result.setCurrency(currency);
         result.setSubtotal(subtotal);
         result.setTaxAmount(tax);
         result.setTotalAmount(total);
