@@ -113,7 +113,14 @@ public class Payment {
     }
 
     public void markUncertain(String errorMessage) {
+        markUncertain(null, errorMessage);
+    }
+
+    public void markUncertain(String providerReference, String errorMessage) {
         this.status = PaymentStatus.UNCERTAIN;
+        if (providerReference != null) {
+            this.providerReference = providerReference;
+        }
         this.errorMessage = errorMessage;
         this.updatedAt = Instant.now();
     }

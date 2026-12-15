@@ -123,7 +123,7 @@ public class PaymentService {
             res = paymentProvider.initiatePayment(paymentRequest);
         } catch (Exception e) {
             log.error("Network timeout or gateway error during payment initiation for order {}", orderId, e);
-            res = PaymentResult.uncertain(null, "Gateway communication failure: " + e.getMessage());
+            res = PaymentResult.uncertain(payment.getId().toString(), "Gateway communication failure: " + e.getMessage());
         }
         final PaymentResult result = res;
 
@@ -150,9 +150,11 @@ public class PaymentService {
         List<Payment> existingPayments = paymentRepository.findByOrderId(orderId);
         if (existingPayments != null) {
             boolean hasActiveOrSucceeded = existingPayments.stream()
-                    .anyMatch(p -> p.getStatus() == PaymentStatus.SUCCEEDED || p.getStatus() == PaymentStatus.PENDING);
+                    .anyMatch(p -> p.getStatus() == PaymentStatus.SUCCEEDED
+                            || p.getStatus() == PaymentStatus.PENDING
+                            || p.getStatus() == PaymentStatus.UNCERTAIN);
             if (hasActiveOrSucceeded) {
-                throw new BusinessRuleViolationException("A payment is already in progress or succeeded for this order");
+                throw new BusinessRuleViolationException("A payment is already in progress, uncertain, or succeeded for this order");
             }
         }
 
@@ -213,7 +215,8 @@ public class PaymentService {
 
         } else {
             // UNCERTAIN status: keep order in PENDING_PAYMENT, do not release inventory, await reconciliation
-            payment.markUncertain(result.errorMessage());
+            String fallbackRef = result.providerReference() != null ? result.providerReference() : payment.getId().toString();
+            payment.markUncertain(fallbackRef, result.errorMessage());
             log.warn("Payment {} is UNCERTAIN for order {}. Awaiting automated reconciliation worker.",
                     payment.getId(), order.getOrderNumber());
         }
@@ -319,33 +322,49 @@ public class PaymentService {
 
         log.info("Reconciling {} uncertain payments", uncertainPayments.size());
         for (Payment payment : uncertainPayments) {
-            if (payment.getProviderReference() != null) {
-                try {
-                    PaymentResult result = paymentProvider.queryPaymentStatus(payment.getProviderReference());
-                    if (result.status() == PaymentStatus.SUCCEEDED) {
-                        payment.markSucceeded(result.providerReference());
-                        Order order = payment.getOrder();
-                        if (order.getStatus() == OrderStatus.PENDING_PAYMENT) {
-                            order.transitionTo(OrderStatus.CONFIRMED);
-                            orderRepository.save(order);
-                            inventoryService.confirmAndConsumeReservation(order.getId());
-                        }
-                        paymentRepository.save(payment);
-                        log.info("Reconciled payment {} to SUCCEEDED", payment.getId());
-                    } else if (result.status() == PaymentStatus.FAILED) {
-                        payment.markFailed(result.errorMessage());
-                        Order order = payment.getOrder();
-                        if (order.getStatus() == OrderStatus.PENDING_PAYMENT) {
-                            order.transitionTo(OrderStatus.CANCELLED);
-                            orderRepository.save(order);
-                            inventoryService.releaseReservation(order.getId(), "RECONCILED_FAILED");
-                        }
-                        paymentRepository.save(payment);
-                        log.info("Reconciled payment {} to FAILED", payment.getId());
+            String lookupRef = payment.getProviderReference() != null
+                    ? payment.getProviderReference()
+                    : payment.getId().toString();
+            try {
+                PaymentResult result = paymentProvider.queryPaymentStatus(lookupRef);
+                if (result.status() == PaymentStatus.SUCCEEDED) {
+                    payment.markSucceeded(result.providerReference());
+                    Order order = orderRepository.findByIdWithLock(payment.getOrder().getId())
+                            .orElse(payment.getOrder());
+                    if (order.getStatus() == OrderStatus.PENDING_PAYMENT) {
+                        order.transitionTo(OrderStatus.CONFIRMED);
+                        orderRepository.save(order);
+                        inventoryService.confirmAndConsumeReservation(order.getId());
+                        outboxService.publishEvent(
+                                "PAYMENT_SUCCEEDED",
+                                "Payment",
+                                payment.getId().toString(),
+                                Map.of("orderId", order.getId(), "paymentId", payment.getId(), "amount", payment.getAmount())
+                        );
                     }
-                } catch (Exception e) {
-                    log.error("Failed to query gateway during payment reconciliation for payment {}", payment.getId(), e);
+                    paymentRepository.save(payment);
+                    log.info("Reconciled payment {} to SUCCEEDED", payment.getId());
+                } else if (result.status() == PaymentStatus.FAILED) {
+                    payment.markFailed(result.errorMessage());
+                    Order order = orderRepository.findByIdWithLock(payment.getOrder().getId())
+                            .orElse(payment.getOrder());
+                    if (order.getStatus() == OrderStatus.PENDING_PAYMENT) {
+                        order.transitionTo(OrderStatus.CANCELLED);
+                        orderRepository.save(order);
+                        inventoryService.releaseReservation(order.getId(), "RECONCILED_FAILED");
+                        outboxService.publishEvent(
+                                "PAYMENT_FAILED",
+                                "Payment",
+                                payment.getId().toString(),
+                                Map.of("orderId", order.getId(), "paymentId", payment.getId(),
+                                        "error", result.errorMessage() != null ? result.errorMessage() : "Reconciled payment failed")
+                        );
+                    }
+                    paymentRepository.save(payment);
+                    log.info("Reconciled payment {} to FAILED", payment.getId());
                 }
+            } catch (Exception e) {
+                log.error("Failed to query gateway during payment reconciliation for payment {}", payment.getId(), e);
             }
         }
     }

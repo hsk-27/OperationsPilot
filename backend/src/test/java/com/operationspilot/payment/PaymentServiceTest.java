@@ -1,6 +1,7 @@
 package com.operationspilot.payment;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.operationspilot.common.exception.BusinessRuleViolationException;
 import com.operationspilot.common.exception.UnauthorizedException;
 import com.operationspilot.identity.domain.Role;
 import com.operationspilot.identity.domain.User;
@@ -26,6 +27,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -140,5 +142,37 @@ class PaymentServiceTest {
         assertThatThrownBy(() -> paymentService.processWebhook(payload, "bad-sig"))
                 .isInstanceOf(UnauthorizedException.class)
                 .hasMessageContaining("Invalid webhook signature");
+    }
+
+    @Test
+    @DisplayName("Payment Guard: Should reject new payment initialization when an UNCERTAIN payment exists")
+    void shouldRejectInitializationWhenUncertainPaymentExists() {
+        Payment uncertain = new Payment(UUID.randomUUID(), order, "MOCK", BigDecimal.valueOf(100), "USD");
+        uncertain.markUncertain(uncertain.getId().toString(), "Previous timeout");
+        when(orderRepository.findByIdWithLock(order.getId())).thenReturn(Optional.of(order));
+        when(paymentRepository.findByOrderId(order.getId())).thenReturn(List.of(uncertain));
+
+        assertThatThrownBy(() -> paymentService.initializePaymentRecord(order.getId(), customer))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("uncertain");
+    }
+
+    @Test
+    @DisplayName("Reconciliation: Should lock order, confirm uncertain payment, and emit outbox event")
+    void shouldReconcileUncertainPaymentAndPublishOutboxEvent() {
+        Payment uncertain = new Payment(UUID.randomUUID(), order, "MOCK", BigDecimal.valueOf(100), "USD");
+        uncertain.markUncertain(null, "Gateway timeout");
+        when(paymentRepository.findByStatus(PaymentStatus.UNCERTAIN)).thenReturn(List.of(uncertain));
+        when(paymentProvider.queryPaymentStatus(uncertain.getId().toString()))
+                .thenReturn(PaymentResult.success("REF-RECON-1"));
+        when(orderRepository.findByIdWithLock(order.getId())).thenReturn(Optional.of(order));
+        when(paymentRepository.save(any(Payment.class))).thenAnswer(i -> i.getArgument(0));
+
+        paymentService.reconcileUncertainPayments();
+
+        assertThat(uncertain.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
+        verify(inventoryService).confirmAndConsumeReservation(order.getId());
+        verify(outboxService).publishEvent(eq("PAYMENT_SUCCEEDED"), eq("Payment"), eq(uncertain.getId().toString()), any());
     }
 }
