@@ -12,6 +12,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.net.URI;
@@ -35,6 +36,7 @@ public class AdminSettingsService {
     private final IntegrationConfigRepository integrationRepository;
     private final IntegrationSecretCipher secretCipher;
     private final Set<String> integrationProbeAllowedHosts;
+    private TransactionTemplate transactionTemplate;
 
     public AdminSettingsService(
             OrganizationSettingsRepository settingsRepository,
@@ -59,9 +61,14 @@ public class AdminSettingsService {
                 .collect(Collectors.toUnmodifiableSet());
     }
 
+    @Autowired(required = false)
+    public void setTransactionTemplate(TransactionTemplate transactionTemplate) {
+        this.transactionTemplate = transactionTemplate;
+    }
+
     @Transactional
     public OrganizationSettingsDto getSettings() {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         OrganizationSettings settings = settingsRepository.findByOrganizationId(orgId)
                 .orElseGet(() -> settingsRepository.save(new OrganizationSettings(orgId)));
         return OrganizationSettingsDto.from(settings);
@@ -69,7 +76,7 @@ public class AdminSettingsService {
 
     @Transactional
     public OrganizationSettingsDto updateSettings(Map<String, Object> updates) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         OrganizationSettings settings = settingsRepository.findByOrganizationId(orgId)
                 .orElseGet(() -> new OrganizationSettings(orgId));
 
@@ -117,14 +124,14 @@ public class AdminSettingsService {
 
     @Transactional(readOnly = true)
     public List<IntegrationConfigDto> getIntegrations() {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         return integrationRepository.findByOrganizationIdOrderByCreatedAtDesc(orgId)
                 .stream().map(IntegrationConfigDto::from).toList();
     }
 
     @Transactional
     public IntegrationConfigDto createIntegration(CreateIntegrationRequest request) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         String maskedKey = null;
         String encryptedKey = null;
         if (request.getApiKey() != null && !request.getApiKey().isBlank()) {
@@ -148,7 +155,7 @@ public class AdminSettingsService {
 
     @Transactional
     public IntegrationConfigDto updateIntegration(UUID id, UpdateIntegrationRequest request) {
-        UUID orgId = TenantContext.getCurrentTenant();
+        UUID orgId = TenantContext.requireCurrentTenant();
         IntegrationConfig config = integrationRepository.findByIdAndOrganizationId(id, orgId)
                 .orElseThrow(() -> new ResourceNotFoundException("IntegrationConfig", id));
 
@@ -173,17 +180,13 @@ public class AdminSettingsService {
         return IntegrationConfigDto.from(config);
     }
 
-    @Transactional
     public Map<String, Object> testIntegration(UUID id) {
-        UUID orgId = TenantContext.getCurrentTenant();
-        IntegrationConfig config = integrationRepository.findByIdAndOrganizationId(id, orgId)
-                .orElseThrow(() -> new ResourceNotFoundException("IntegrationConfig", id));
-
-        config.setLastTestedAt(Instant.now());
+        UUID orgId = TenantContext.requireCurrentTenant();
+        IntegrationConfig config = loadIntegrationInTx(id, orgId);
+        Instant testedAt = Instant.now();
 
         if ("ERP_SIMULATOR".equalsIgnoreCase(config.getIntegrationType())) {
-            config.setLastTestResult("SIMULATED");
-            config = integrationRepository.save(config);
+            saveTestOutcome(id, orgId, testedAt, "SIMULATED");
             return Map.of(
                     "integrationId", config.getId(),
                     "status", "SIMULATED",
@@ -195,8 +198,7 @@ public class AdminSettingsService {
 
         String endpoint = config.getEndpointUrl();
         if (endpoint == null || endpoint.isBlank()) {
-            config.setLastTestResult("FAILED");
-            config = integrationRepository.save(config);
+            saveTestOutcome(id, orgId, testedAt, "FAILED");
             return Map.of(
                     "integrationId", config.getId(),
                     "status", "FAILED",
@@ -217,8 +219,7 @@ public class AdminSettingsService {
                 throw new IllegalArgumentException("URL must have a host and cannot contain user info or a fragment");
             }
         } catch (Exception ex) {
-            config.setLastTestResult("FAILED");
-            config = integrationRepository.save(config);
+            saveTestOutcome(id, orgId, testedAt, "FAILED");
             return Map.of(
                     "integrationId", config.getId(),
                     "status", "FAILED",
@@ -231,8 +232,7 @@ public class AdminSettingsService {
         String host = uri.getHost().toLowerCase(Locale.ROOT);
         if (host.endsWith(".")) host = host.substring(0, host.length() - 1);
         if (!integrationProbeAllowedHosts.contains(host)) {
-            config.setLastTestResult("BLOCKED");
-            config = integrationRepository.save(config);
+            saveTestOutcome(id, orgId, testedAt, "BLOCKED");
             return Map.of(
                     "integrationId", config.getId(),
                     "status", "BLOCKED",
@@ -247,8 +247,7 @@ public class AdminSettingsService {
             try {
                 decryptedSecret = secretCipher.decrypt(config.getEncryptedApiKey());
             } catch (Exception ex) {
-                config.setLastTestResult("FAILED");
-                config = integrationRepository.save(config);
+                saveTestOutcome(id, orgId, testedAt, "FAILED");
                 return Map.of(
                         "integrationId", config.getId(),
                         "status", "FAILED",
@@ -261,8 +260,7 @@ public class AdminSettingsService {
 
         if (decryptedSecret != null && !decryptedSecret.isBlank()
                 && !"https".equalsIgnoreCase(uri.getScheme())) {
-            config.setLastTestResult("FAILED");
-            config = integrationRepository.save(config);
+            saveTestOutcome(id, orgId, testedAt, "FAILED");
             return Map.of(
                     "integrationId", config.getId(),
                     "status", "FAILED",
@@ -289,20 +287,19 @@ public class AdminSettingsService {
             HttpResponse<Void> resp = client.send(probeBuilder.build(), HttpResponse.BodyHandlers.discarding());
             long latencyMs = System.currentTimeMillis() - startMs;
             boolean ok = resp.statusCode() < 500;
-            config.setLastTestResult(ok ? "SUCCESS" : "HTTP_" + resp.statusCode());
-            config = integrationRepository.save(config);
+            String testResult = ok ? "SUCCESS" : "HTTP_" + resp.statusCode();
+            saveTestOutcome(id, orgId, testedAt, testResult);
             return Map.of(
                     "integrationId", config.getId(),
                     "status", ok ? "CONNECTED" : "DEGRADED",
-                    "result", config.getLastTestResult(),
+                    "result", testResult,
                     "message", "Probe to " + endpoint + " returned HTTP " + resp.statusCode(),
                     "latencyMs", latencyMs
             );
         } catch (Exception ex) {
             long latencyMs = System.currentTimeMillis() - startMs;
             String errMsg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
-            config.setLastTestResult("UNREACHABLE");
-            config = integrationRepository.save(config);
+            saveTestOutcome(id, orgId, testedAt, "UNREACHABLE");
             return Map.of(
                     "integrationId", config.getId(),
                     "status", "UNREACHABLE",
@@ -311,5 +308,32 @@ public class AdminSettingsService {
                     "latencyMs", latencyMs
             );
         }
+    }
+
+    private IntegrationConfig loadIntegrationInTx(UUID id, UUID orgId) {
+        if (transactionTemplate != null) {
+            return transactionTemplate.execute(status -> integrationRepository.findByIdAndOrganizationId(id, orgId)
+                    .orElseThrow(() -> new ResourceNotFoundException("IntegrationConfig", id)));
+        }
+        return integrationRepository.findByIdAndOrganizationId(id, orgId)
+                .orElseThrow(() -> new ResourceNotFoundException("IntegrationConfig", id));
+    }
+
+    private void saveTestOutcome(UUID id, UUID orgId, Instant testedAt, String result) {
+        if (transactionTemplate != null) {
+            transactionTemplate.executeWithoutResult(status -> {
+                IntegrationConfig refreshed = integrationRepository.findByIdAndOrganizationId(id, orgId)
+                        .orElseThrow(() -> new ResourceNotFoundException("IntegrationConfig", id));
+                refreshed.setLastTestedAt(testedAt);
+                refreshed.setLastTestResult(result);
+                integrationRepository.save(refreshed);
+            });
+            return;
+        }
+        IntegrationConfig refreshed = integrationRepository.findByIdAndOrganizationId(id, orgId)
+                .orElseThrow(() -> new ResourceNotFoundException("IntegrationConfig", id));
+        refreshed.setLastTestedAt(testedAt);
+        refreshed.setLastTestResult(result);
+        integrationRepository.save(refreshed);
     }
 }
