@@ -82,6 +82,11 @@ public class OutboxEvent {
     public String getErrorMessage() { return errorMessage; }
     public Instant getPublishedAt() { return publishedAt; }
 
+    public void leaseForProcessing(Instant leaseUntil) {
+        this.nextAttemptAt = leaseUntil;
+        this.updatedAt = Instant.now();
+    }
+
     public void markProcessed() {
         this.status = "PROCESSED";
         this.publishedAt = Instant.now();
