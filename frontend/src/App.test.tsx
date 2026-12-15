@@ -412,6 +412,61 @@ describe('OperationsPilot Frontend UI', () => {
       });
     });
   });
+
+  it('preserves numeric 0 values in Settings form instead of substituting defaults', async () => {
+    activeTestUser = {
+      id: 'u1',
+      email: 'admin@opspilot.io',
+      firstName: 'Eleanor',
+      lastName: 'Vance',
+      role: 'OWNER',
+      status: 'ACTIVE',
+      createdAt: '',
+    };
+
+    mockApi.get.mockImplementation((url: string) => {
+      if (url === '/admin/settings') {
+        return Promise.resolve({
+          data: {
+            data: {
+              id: 's1',
+              organizationId: 'org-1',
+              approvalThresholdAmount: 4200,
+              matchingToleranceAmount: 1,
+              duplicateWindowDays: 90,
+              autoExportApproved: false,
+              updatedAt: '',
+            },
+          },
+        });
+      }
+      if (url === '/integrations') {
+        return Promise.resolve({ data: { data: [] } });
+      }
+      return defaultGetImpl(url);
+    });
+
+    renderWithProviders(<Settings />);
+    const inputs = await screen.findAllByRole('spinbutton');
+    await waitFor(() => {
+      expect((inputs[0] as HTMLInputElement).value).toBe('4200');
+    });
+    fireEvent.change(inputs[0], { target: { value: '0' } });
+    fireEvent.change(inputs[1], { target: { value: '0' } });
+    fireEvent.change(inputs[2], { target: { value: '0' } });
+
+    fireEvent.click(screen.getByText(/Save Operational Policies/i));
+
+    await waitFor(() => {
+      expect(mockApi.patch).toHaveBeenCalledWith('/admin/settings', {
+        approvalThresholdAmount: 0,
+        matchingToleranceAmount: 0,
+        duplicateWindowDays: 0,
+        autoExportApproved: false,
+      });
+    });
+  });
+
   it('does not show false Ship button for seller on already-shipped orders', async () => {
     activeTestUser = {
       id: 's1',
