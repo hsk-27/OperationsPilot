@@ -483,4 +483,35 @@ describe('OperationsPilot Frontend UI', () => {
     expect(screen.queryByRole('button', { name: /^Ship$/i })).toBeNull();
   });
 
+  it('clears cached React Query data when logging out', async () => {
+    activeTestUser = {
+      id: 'u1',
+      email: 'admin@opspilot.io',
+      firstName: 'Eleanor',
+      lastName: 'Vance',
+      role: 'OWNER',
+      status: 'ACTIVE',
+      createdAt: '',
+    };
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const clearSpy = vi.spyOn(client, 'clear');
+
+    render(
+      <QueryClientProvider client={client}>
+        <AuthProvider>
+          <MemoryRouter>
+            <AppLayout />
+          </MemoryRouter>
+        </AuthProvider>
+      </QueryClientProvider>
+    );
+
+    const signOutBtn = await screen.findByRole('button', { name: /Logout/i });
+    fireEvent.click(signOutBtn);
+
+    await waitFor(() => {
+      expect(clearSpy).toHaveBeenCalled();
+    });
+  });
 });

@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import api, {
   getAccessToken,
   refreshSessionSingleFlight,
@@ -43,25 +44,37 @@ const purgeLegacyBrowserStorage = () => {
 };
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<User | null>(null);
   const [organization, setOrganization] = useState<Organization | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const previousUserIdRef = useRef<string | null>(null);
 
-  const applySession = useCallback((authData: AuthResponse) => {
-    setAccessToken(authData.accessToken);
-    setToken(authData.accessToken);
-    setUser(authData.user);
-    setOrganization(authData.organization ?? null);
-  }, []);
+  const applySession = useCallback(
+    (authData: AuthResponse) => {
+      const nextUserId = authData.user?.id ?? null;
+      if (previousUserIdRef.current && previousUserIdRef.current !== nextUserId) {
+        queryClient.clear();
+      }
+      previousUserIdRef.current = nextUserId;
+      setAccessToken(authData.accessToken);
+      setToken(authData.accessToken);
+      setUser(authData.user);
+      setOrganization(authData.organization ?? null);
+    },
+    [queryClient]
+  );
 
   const clearSessionState = useCallback(() => {
+    previousUserIdRef.current = null;
     setAccessToken(null);
     setToken(null);
     setUser(null);
     setOrganization(null);
+    queryClient.clear();
     purgeLegacyBrowserStorage();
-  }, []);
+  }, [queryClient]);
 
   useEffect(() => {
     registerAuthCallbacks({
